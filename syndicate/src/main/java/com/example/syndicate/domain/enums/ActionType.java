@@ -4,7 +4,7 @@ public enum ActionType {
 
     RENDA(0, false, null, false),
     AJUDA_EXTERNA(0,false, null, false),
-    GOLPE_DE_ESTADO(0, true, null, false),
+    GOLPE_DE_ESTADO(0, true, null, false), //seu custo vem do GameProperties
 
     TAXAR(0, false, CardType.MAGNATA, false),
     ELIMINAR(3, true, CardType.SICARIO, false),
