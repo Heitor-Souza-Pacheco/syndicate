@@ -19,5 +19,13 @@ public record GameProperties(@Min(2) @Max(6) int minPlayers, @Min(2) @Max(6) int
         if (botDelayMinMs > botDelayMaxMs) {
             throw new IllegalArgumentException("O delay minimo do bot nao pode ser maior que o delay maximo");
         }
+
+        if (minPlayers > maxPlayers) {
+            throw new IllegalArgumentException("O minimo de players nao pode ser maior que o maximo de players");
+        }
+
+        if (startingCredits > maxCredits) {
+            throw new IllegalArgumentException("O minimo de creditos nao pode ser maior que o maximo de creditos");
+        }
     }
 }
