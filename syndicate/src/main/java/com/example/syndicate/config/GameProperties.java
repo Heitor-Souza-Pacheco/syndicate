@@ -25,7 +25,7 @@ public record GameProperties(@Min(2) @Max(6) int minPlayers, @Min(2) @Max(6) int
         }
 
         if (startingCredits > maxCredits) {
-            throw new IllegalArgumentException("O minimo de creditos nao pode ser maior que o maximo de creditos");
+            throw new IllegalArgumentException("Os de creditos iniciais nao podem ser maiores que o maximo de creditos");
         }
     }
 }
