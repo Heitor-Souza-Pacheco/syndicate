@@ -9,9 +9,15 @@ import org.springframework.validation.annotation.Validated;
 
 @ConfigurationProperties(prefix = "syndicate.game")
 @Validated
-public record GameProperties(@Min(2) int minPlayers, @Max(6) int maxPlayers,
+public record GameProperties(@Min(2) @Max(6) int minPlayers, @Min(2) @Max(6) int maxPlayers,
                              @Positive int startingCredits, @Positive int maxCredits,
                              @Positive int coupCost, @Positive int challengeWindowSeconds,
                              @Positive int blockWindowSeconds, @PositiveOrZero int botDelayMinMs,
                              @PositiveOrZero int botDelayMaxMs) {
+
+    public GameProperties {
+        if (botDelayMinMs > botDelayMaxMs) {
+            throw new IllegalArgumentException("O delay minimo do bot nao pode ser maior que o delay maximo");
+        }
+    }
 }
