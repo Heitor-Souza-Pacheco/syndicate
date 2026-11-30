@@ -27,7 +27,7 @@ public class SecurityConfig {
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/ws/**", "/api/**").permitAll()
+                        .requestMatchers("/ws/**", "/api/**", "/error").permitAll()
                         .anyRequest().denyAll());
         return http.build();
     }
