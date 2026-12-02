@@ -59,4 +59,61 @@ public class Player {
     public List<Card> getRevealedCards() {
         return List.copyOf(revealedCards);
     }
+
+    public void receiveCards(List<Card> received){
+
+        if(received == null || received.isEmpty()){
+            throw new IllegalArgumentException("A lista nao pode ser vazia ou nula");
+        }
+        hiddenCards.addAll(received);
+    }
+
+    public void loseCard(Card card){
+
+        removeHidden(card);
+        revealedCards.add(card);
+    }
+
+    public boolean isAlive(){
+        return !hiddenCards.isEmpty();
+    }
+
+    public void addCredits(int amount){
+
+        if(amount<0){
+            throw new IllegalArgumentException("O valor de creditos adicionado nao pode ser negativo");
+        }
+        this.credits += amount;
+    }
+
+    public void removeCredits(int amount){
+        if(this.credits<amount){
+            throw new IllegalArgumentException("O valor de creditos removidos supera a quantidade total de creditos");
+        }
+        if(amount<0){
+            throw new IllegalArgumentException("O valor de creditos removidos nao pode ser negativo");
+        }
+        this.credits -= amount;
+    }
+
+    public void equipShield(){
+        shielded = true;
+    }
+
+    public void consumeShield(){
+        shielded = false;
+    }
+
+    private void removeHidden(Card card) {
+        if (!hiddenCards.remove(card)) {
+            throw new IllegalArgumentException("A carta nao esta na mao do jogador");
+        }
+    }
+
+    public void replaceCard(Card old, Card fresh){
+
+        removeHidden(old);
+        hiddenCards.add(fresh);
+    }
+
 }
