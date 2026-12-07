@@ -4,7 +4,9 @@ import com.example.syndicate.domain.enums.GameState;
 import lombok.Getter;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
@@ -23,6 +25,8 @@ public class Room {
     private final Deck deck;
     private int currentPlayerIndex;
     private final ReentrantLock lock = new ReentrantLock();
+
+    private static final int INITIAL_CARDS = 2;
 
     public Room(String id){
         this.id = id;
@@ -62,6 +66,60 @@ public class Room {
         }
 
         players.add(player);
+    }
+
+    public void startGame(int minPlayers){
+
+        if (state != GameState.WAITING_FOR_PLAYERS) {
+            throw new IllegalStateException("O estado da sala nao permite o comeco do jogo");
+        }
+
+        if(players.size() < minPlayers){
+            throw new IllegalStateException("O numero de jogadores esta abaixo do minimo");
+        }
+
+        Collections.shuffle(players);
+
+        for(Player player : players){
+
+            player.receiveCards(deck.draw(INITIAL_CARDS));
+        }
+        currentPlayerIndex = 0;
+        state = GameState.TURN_START;
+    }
+
+    public Player getCurrentPlayer(){
+
+        if (state == GameState.WAITING_FOR_PLAYERS || state == GameState.GAME_OVER) {
+            throw new IllegalStateException("Nao ha jogador da vez neste estado");
+        }
+
+        return players.get(currentPlayerIndex);
+    }
+
+    public List<Player> getAlivePlayers(){
+        return players.stream().filter(Player::isAlive).toList();
+    }
+
+    public void advanceTurn() {
+        if (getAlivePlayers().size() <= 1) {
+            state = GameState.GAME_OVER;
+            return;
+        }
+
+        do {
+            currentPlayerIndex = (currentPlayerIndex + 1) % players.size();
+        } while (!players.get(currentPlayerIndex).isAlive());
+
+        state = GameState.TURN_START;
+    }
+
+    public Optional<Player> getWinner(){
+
+        if(state == GameState.GAME_OVER){
+            return getAlivePlayers().stream().findFirst();
+        }
+        return Optional.empty();
     }
 
     public void changeState(GameState state){
