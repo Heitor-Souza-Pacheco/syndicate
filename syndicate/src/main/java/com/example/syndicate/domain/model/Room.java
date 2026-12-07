@@ -27,6 +27,7 @@ public class Room {
     private final ReentrantLock lock = new ReentrantLock();
 
     private static final int INITIAL_CARDS = 2;
+    private PendingAction pendingAction;
 
     public Room(String id){
         this.id = id;
@@ -128,5 +129,30 @@ public class Room {
 
     public List<Player> getPlayers() {
         return List.copyOf(players);
+    }
+
+    public Optional<PendingAction> getPendingAction(){
+        return Optional.ofNullable(pendingAction);
+    }
+
+    public void setPendingAction(PendingAction newPendingAction) {
+
+        if (newPendingAction == null) {
+            throw new IllegalArgumentException("A acao nova nao pode ser nula");
+        }
+
+        if (state == GameState.WAITING_FOR_PLAYERS || state == GameState.GAME_OVER) {
+            throw new IllegalStateException("O jogo nao aceita mais acoes");
+        }
+
+        if (pendingAction != null) {
+            throw new IllegalStateException("Ja existe uma acao pendente");
+        }
+
+        this.pendingAction = newPendingAction;
+    }
+
+    public void clearPendingAction(){
+        this.pendingAction = null;
     }
 }

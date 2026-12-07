@@ -1,18 +1,20 @@
 package com.example.syndicate.domain.model;
 
-import com.example.syndicate.domain.enums.GameState;
-import org.junit.jupiter.api.RepeatedTest;
-import org.junit.jupiter.api.Test;
-
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.Test;
+
+import com.example.syndicate.domain.enums.ActionType;
+import com.example.syndicate.domain.enums.GameState;
 
 public class RoomTest {
 
@@ -233,6 +235,113 @@ public class RoomTest {
         // Then
         assertEquals(2, alive.size());
         assertFalse(alive.contains(eliminated));
+    }
+
+    @Test
+    void getPendingAction_semAcaoPendente_devolveVazio() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+
+        // When / Then
+        assertTrue(room.getPendingAction().isEmpty());
+    }
+
+    @Test
+    void setPendingAction_comJogoEmAndamento_guardaOPedido() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        PendingAction pending = coupAgainstNextPlayer(room);
+
+        // When
+        room.setPendingAction(pending);
+
+        // Then
+        assertTrue(room.getPendingAction().isPresent());
+        assertSame(pending, room.getPendingAction().get());
+    }
+
+    @Test
+    void setPendingAction_comPedidoNulo_lancaExcecao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> room.setPendingAction(null));
+    }
+
+    @Test
+    void setPendingAction_comJogoNaoIniciado_lancaExcecao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        List<Player> players = room.getPlayers();
+        PendingAction pending = new PendingAction(players.get(0), ActionType.GOLPE_DE_ESTADO, players.get(1));
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setPendingAction(pending));
+        assertTrue(room.getPendingAction().isEmpty());
+    }
+
+    @Test
+    void setPendingAction_comJogoEncerrado_lancaExcecao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        PendingAction pending = coupAgainstNextPlayer(room);
+        room.changeState(GameState.GAME_OVER);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setPendingAction(pending));
+    }
+
+    @Test
+    void setPendingAction_comOutroPedidoPendente_lancaExcecaoEMantemOPrimeiro() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        PendingAction first = coupAgainstNextPlayer(room);
+        room.setPendingAction(first);
+        PendingAction second = coupAgainstNextPlayer(room);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setPendingAction(second));
+        assertSame(first, room.getPendingAction().get());
+    }
+
+    @Test
+    void clearPendingAction_liberaASalaParaUmNovoPedido() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        room.setPendingAction(coupAgainstNextPlayer(room));
+
+        // When
+        room.clearPendingAction();
+        PendingAction next = coupAgainstNextPlayer(room);
+        room.setPendingAction(next);
+
+        // Then
+        assertSame(next, room.getPendingAction().get());
+    }
+
+    @Test
+    void clearPendingAction_semPedidoPendente_naoLanca() {
+        // Given
+        Room room = roomWithPlayers(2);
+
+        // When / Then
+        assertDoesNotThrow(room::clearPendingAction);
+    }
+
+    private PendingAction coupAgainstNextPlayer(Room room) {
+        Player actor = room.getCurrentPlayer();
+        Player target = room.getPlayers().stream()
+                .filter(player -> player != actor)
+                .findFirst()
+                .orElseThrow();
+        return new PendingAction(actor, ActionType.GOLPE_DE_ESTADO, target);
     }
 
     private Room roomWithPlayers(int count) {
