@@ -28,6 +28,7 @@ public class Room {
 
     private static final int INITIAL_CARDS = 2;
     private PendingAction pendingAction;
+    private CardLoss cardLoss;
 
     public Room(String id){
         this.id = id;
@@ -154,5 +155,30 @@ public class Room {
 
     public void clearPendingAction(){
         this.pendingAction = null;
+    }
+
+    public Optional<CardLoss> getCardLoss() {
+        return Optional.ofNullable(cardLoss);
+    }
+
+    public void setCardLoss(CardLoss newCardLoss) {
+
+        if (newCardLoss == null) {
+            throw new IllegalArgumentException("A perda de carta nao pode ser nula");
+        }
+
+        if (state == GameState.WAITING_FOR_PLAYERS || state == GameState.GAME_OVER) {
+            throw new IllegalStateException("O jogo nao aceita mais acoes");
+        }
+
+        if (cardLoss != null) {
+            throw new IllegalStateException("Ja existe uma perda de carta pendente");
+        }
+
+        this.cardLoss = newCardLoss;
+    }
+
+    public void clearCardLoss() {
+        this.cardLoss = null;
     }
 }

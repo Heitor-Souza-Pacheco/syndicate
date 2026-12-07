@@ -5,6 +5,7 @@ import com.example.syndicate.domain.enums.ActionType;
 import com.example.syndicate.domain.enums.CardType;
 import com.example.syndicate.domain.enums.GameState;
 import com.example.syndicate.domain.model.Card;
+import com.example.syndicate.domain.model.CardLoss;
 import com.example.syndicate.domain.model.Player;
 import com.example.syndicate.domain.model.Room;
 import org.junit.jupiter.api.Test;
@@ -154,9 +155,10 @@ public class ActionResolverTest {
         // Then
         assertEquals(2, actor.getCredits());
         assertEquals(GameState.CARD_SELECTION, room.getState());
-        assertTrue(room.getPendingAction().isPresent());
-        assertSame(actor, room.getPendingAction().get().actor());
-        assertSame(target, room.getPendingAction().get().target());
+        assertTrue(room.getCardLoss().isPresent());
+        assertSame(target, room.getCardLoss().get().loser());
+        assertEquals(CardLoss.Outcome.END_TURN, room.getCardLoss().get().outcome());
+        assertTrue(room.getPendingAction().isEmpty());
         assertEquals(2, target.getHiddenCards().size());
         assertSame(actor, room.getCurrentPlayer());
     }
@@ -337,7 +339,7 @@ public class ActionResolverTest {
     }
 
     @Test
-    void chooseCardToLose_porJogadorQueNaoEOAlvo_lancaExcecaoEMantemOPedido() {
+    void chooseCardToLose_porJogadorQueNaoEOAlvo_lancaExcecaoEMantemAPerdaPendente() {
         // Given
         Room room = startedRoom(3);
         Player actor = room.getCurrentPlayer();
@@ -349,13 +351,13 @@ public class ActionResolverTest {
         // When / Then
         assertThrows(IllegalStateException.class,
                 () -> resolver.chooseCardToLose(room, actor, card));
-        assertTrue(room.getPendingAction().isPresent());
+        assertTrue(room.getCardLoss().isPresent());
         assertEquals(2, actor.getHiddenCards().size());
         assertEquals(GameState.CARD_SELECTION, room.getState());
     }
 
     @Test
-    void chooseCardToLose_comCartaForaDaMao_lancaExcecaoEMantemOPedido() {
+    void chooseCardToLose_comCartaForaDaMao_lancaExcecaoEMantemAPerdaPendente() {
         // Given
         Room room = startedRoom(3);
         Player actor = room.getCurrentPlayer();
@@ -367,7 +369,7 @@ public class ActionResolverTest {
         // When / Then
         assertThrows(IllegalArgumentException.class,
                 () -> resolver.chooseCardToLose(room, target, notInHand));
-        assertTrue(room.getPendingAction().isPresent());
+        assertTrue(room.getCardLoss().isPresent());
         assertEquals(2, target.getHiddenCards().size());
         assertEquals(GameState.CARD_SELECTION, room.getState());
     }
@@ -585,6 +587,245 @@ public class ActionResolverTest {
         assertEquals(2, actor.getCredits());
     }
 
+    // ---------- contestacao ----------
+
+    @Test
+    void challenge_comAtorQueTemACarta_contestadorPerdeEAAcaoSegue() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.MAGNATA, CardType.HACKER);
+        Player challenger = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+
+        // When
+        resolver.challenge(room, challenger);
+
+        // Then
+        assertEquals(GameState.CARD_SELECTION, room.getState());
+        assertSame(challenger, room.getCardLoss().get().loser());
+        assertEquals(CardLoss.Outcome.APPLY_ACTION, room.getCardLoss().get().outcome());
+        assertEquals(2, actor.getHiddenCards().size());
+        assertEquals(2, actor.getCredits());
+    }
+
+    @Test
+    void challenge_comAtorQueTemACarta_trocaACartaComOBaralho() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.MAGNATA, CardType.HACKER);
+        Player challenger = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+        int deckSizeBefore = room.getDeck().size();
+
+        // When
+        resolver.challenge(room, challenger);
+
+        // Then
+        assertEquals(deckSizeBefore, room.getDeck().size());
+        assertEquals(2, actor.getHiddenCards().size());
+    }
+
+    @Test
+    void chooseCardToLose_aposContestacaoFalha_aplicaOEfeitoEPassaAVez() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.MAGNATA, CardType.HACKER);
+        Player challenger = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+        resolver.challenge(room, challenger);
+
+        // When
+        resolver.chooseCardToLose(room, challenger, challenger.getHiddenCards().get(0));
+
+        // Then
+        assertEquals(5, actor.getCredits());
+        assertEquals(1, challenger.getHiddenCards().size());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertTrue(room.getCardLoss().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void challenge_comContestadorComUmaCarta_eliminaOContestadorEAplicaOEfeito() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.MAGNATA, CardType.HACKER);
+        Player challenger = otherThan(room, actor);
+        challenger.loseCard(challenger.getHiddenCards().getFirst());
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+
+        // When
+        resolver.challenge(room, challenger);
+
+        // Then
+        assertFalse(challenger.isAlive());
+        assertEquals(5, actor.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void challenge_comAtorQueBlefou_atorPerdeEAAcaoECancelada() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.HACKER, CardType.HACKER);
+        Player challenger = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+
+        // When
+        resolver.challenge(room, challenger);
+
+        // Then
+        assertEquals(GameState.CARD_SELECTION, room.getState());
+        assertSame(actor, room.getCardLoss().get().loser());
+        assertEquals(CardLoss.Outcome.END_TURN, room.getCardLoss().get().outcome());
+        assertEquals(2, challenger.getHiddenCards().size());
+    }
+
+    @Test
+    void chooseCardToLose_aposBlefePego_naoAplicaOEfeitoEPassaAVez() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.HACKER, CardType.HACKER);
+        Player challenger = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+        resolver.challenge(room, challenger);
+
+        // When
+        resolver.chooseCardToLose(room, actor, actor.getHiddenCards().get(0));
+
+        // Then
+        assertEquals(2, actor.getCredits());
+        assertEquals(1, actor.getHiddenCards().size());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void challenge_comAtorQueBlefouECartaUnica_atorEEliminadoESemEfeito() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.HACKER, CardType.HACKER);
+        actor.loseCard(actor.getHiddenCards().getFirst());
+        Player challenger = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+
+        // When
+        resolver.challenge(room, challenger);
+
+        // Then
+        assertFalse(actor.isAlive());
+        assertEquals(2, actor.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    // ---------- validacoes da contestacao ----------
+
+    @Test
+    void challenge_pelopropriOAtor_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> resolver.challenge(room, actor));
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertTrue(room.getPendingAction().isPresent());
+    }
+
+    @Test
+    void challenge_porJogadorDeOutraSala_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+        Player stranger = startedRoom(2).getCurrentPlayer();
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> resolver.challenge(room, stranger));
+    }
+
+    @Test
+    void challenge_porJogadorEliminado_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player dead = otherThan(room, actor);
+        eliminate(dead);
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> resolver.challenge(room, dead));
+    }
+
+    @Test
+    void challenge_comContestadorNulo_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        resolver.resolve(room, room.getCurrentPlayer(), ActionType.TAXAR, null);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> resolver.challenge(room, null));
+    }
+
+    @Test
+    void challenge_foraDaJanelaDeContestacao_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player challenger = otherThan(room, room.getCurrentPlayer());
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.challenge(room, challenger));
+    }
+
+    @Test
+    void challenge_semPedidoPendente_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player challenger = otherThan(room, room.getCurrentPlayer());
+        room.changeState(GameState.CHALLENGE_WINDOW);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.challenge(room, challenger));
+    }
+
+    @Test
+    void challenge_depoisDeFecharAJanela_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player challenger = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+        resolver.closeWindow(room);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.challenge(room, challenger));
+        assertEquals(5, actor.getCredits());
+    }
+
+    @Test
+    void closeWindow_depoisDeContestar_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.MAGNATA, CardType.HACKER);
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+        resolver.challenge(room, otherThan(room, actor));
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.closeWindow(room));
+        assertEquals(2, actor.getCredits());
+    }
+
     // ---------- auxiliares ----------
 
     private Room startedRoom(int playerCount) {
@@ -612,6 +853,17 @@ public class ActionResolverTest {
         for (Card card : player.getHiddenCards()) {
             player.loseCard(card);
         }
+    }
+
+    /**
+     * Define a mao oculta do jogador com exatamente as duas cartas pedidas.
+     * Troca carta a carta, sem alterar o baralho, o que basta para o teste
+     * porque so a mao do jogador e consultada.
+     */
+    private void giveHand(Player player, CardType first, CardType second) {
+        List<Card> current = player.getHiddenCards();
+        player.replaceCard(current.get(0), new Card(first));
+        player.replaceCard(current.get(1), new Card(second));
     }
 
     private Card cardMissingFrom(Player player) {

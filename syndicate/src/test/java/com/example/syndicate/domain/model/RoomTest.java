@@ -335,6 +335,92 @@ public class RoomTest {
         assertDoesNotThrow(room::clearPendingAction);
     }
 
+    @Test
+    void getCardLoss_semPerdaPendente_devolveVazio() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+
+        // When / Then
+        assertTrue(room.getCardLoss().isEmpty());
+    }
+
+    @Test
+    void setCardLoss_comJogoEmAndamento_guardaAPerda() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        CardLoss loss = new CardLoss(room.getCurrentPlayer(), CardLoss.Outcome.END_TURN);
+
+        // When
+        room.setCardLoss(loss);
+
+        // Then
+        assertSame(loss, room.getCardLoss().get());
+    }
+
+    @Test
+    void setCardLoss_comPerdaNula_lancaExcecao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> room.setCardLoss(null));
+    }
+
+    @Test
+    void setCardLoss_comJogoNaoIniciado_lancaExcecao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        CardLoss loss = new CardLoss(room.getPlayers().get(0), CardLoss.Outcome.END_TURN);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setCardLoss(loss));
+    }
+
+    @Test
+    void setCardLoss_comOutraPerdaPendente_lancaExcecaoEMantemAPrimeira() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        CardLoss first = new CardLoss(room.getCurrentPlayer(), CardLoss.Outcome.END_TURN);
+        room.setCardLoss(first);
+        CardLoss second = new CardLoss(room.getPlayers().get(1), CardLoss.Outcome.APPLY_ACTION);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setCardLoss(second));
+        assertSame(first, room.getCardLoss().get());
+    }
+
+    @Test
+    void clearCardLoss_liberaASalaParaUmaNovaPerda() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        room.setCardLoss(new CardLoss(room.getCurrentPlayer(), CardLoss.Outcome.END_TURN));
+
+        // When
+        room.clearCardLoss();
+
+        // Then
+        assertTrue(room.getCardLoss().isEmpty());
+        assertDoesNotThrow(() -> room.setCardLoss(
+                new CardLoss(room.getCurrentPlayer(), CardLoss.Outcome.APPLY_ACTION)));
+    }
+
+    @Test
+    void cardLoss_comCamposNulos_lancaExcecao() {
+        // Given
+        Player player = Player.human("p1", "Ana", 2);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> new CardLoss(null, CardLoss.Outcome.END_TURN));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CardLoss(player, null));
+    }
+
     private PendingAction coupAgainstNextPlayer(Room room) {
         Player actor = room.getCurrentPlayer();
         Player target = room.getPlayers().stream()

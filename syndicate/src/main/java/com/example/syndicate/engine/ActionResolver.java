@@ -2,10 +2,9 @@ package com.example.syndicate.engine;
 
 import com.example.syndicate.domain.enums.ActionType;
 import com.example.syndicate.domain.enums.GameState;
-import com.example.syndicate.domain.model.Card;
-import com.example.syndicate.domain.model.PendingAction;
-import com.example.syndicate.domain.model.Player;
-import com.example.syndicate.domain.model.Room;
+import com.example.syndicate.domain.model.*;
+
+import java.util.List;
 
 public class ActionResolver {
 
@@ -56,30 +55,24 @@ public class ActionResolver {
         }
     }
 
-    private void resolveCoup(Room room, Player actor, Player target){
+    private void resolveCoup(Room room, Player actor, Player target) {
 
-        if (target == null || !room.getPlayers().contains(target) || !target.isAlive()) {
+        if (target == null || target == actor
+                || !room.getPlayers().contains(target) || !target.isAlive()) {
             throw new IllegalArgumentException("O golpe precisa ter um alvo vivo");
         }
 
-        PendingAction pendingAction = new PendingAction(actor, ActionType.GOLPE_DE_ESTADO, target);
         actor.removeCredits(rules.costOf(ActionType.GOLPE_DE_ESTADO));
 
-        if(target.isShielded()){
+        if (target.isShielded()) {
             target.consumeShield();
             room.advanceTurn();
             return;
         }
 
-        if(target.getHiddenCards().size() == 1){
-            target.loseCard(target.getHiddenCards().getFirst());
-            room.advanceTurn();
-            return;
-        }
-
-        room.setPendingAction(pendingAction);
-        room.changeState(GameState.CARD_SELECTION);
+        startCardLoss(room, target, CardLoss.Outcome.END_TURN);
     }
+
 
     public void chooseCardToLose(Room room, Player chooser, Card card) {
 
@@ -87,16 +80,13 @@ public class ActionResolver {
             throw new IllegalStateException("A sala nao esta na fase de selecao de carta");
         }
 
-        PendingAction pending = room.getPendingAction()
-                .orElseThrow(() -> new IllegalStateException("Nao temos uma acao pendente na sala"));
-
-        if (chooser != pending.target()) {
-            throw new IllegalStateException("O jogador escolhido nao e o alvo da acao pendente");
-        }
-
+        CardLoss loss = room.getCardLoss()
+                .orElseThrow(() -> new IllegalStateException("Nao ha perda de carta pendente"));
+        if (chooser != loss.loser()) { throw new IllegalStateException("O jogador nao pode se escolher"); }
         chooser.loseCard(card);
-        room.clearPendingAction();
-        room.advanceTurn();
+        room.clearCardLoss();
+        finishCardLoss(room, loss.outcome());
+
     }
 
     private void openChallengeWindow(Room room, Player actor, ActionType action, Player target) {
@@ -119,6 +109,57 @@ public class ActionResolver {
         room.advanceTurn();
     }
 
+    public void challenge(Room room, Player challenger) {
+        if (room.getState() != GameState.CHALLENGE_WINDOW) {
+            throw new IllegalStateException("O jogo nao esta na fase de contestacao");
+        }
+
+        PendingAction pending = room.getPendingAction()
+                .orElseThrow(() -> new IllegalStateException("O jogo nao possui nenhuma acao pendente"));
+
+        validateChallenger(room, pending, challenger);
+
+        Card claimed = new Card(pending.action().requiredCard());
+        boolean actorHasCard = pending.actor().getHiddenCards().contains(claimed);
+
+        if (actorHasCard) {
+            resolveFailedChallenge(room, pending, challenger, claimed);
+        } else {
+            resolveSuccessfulChallenge(room, pending);
+        }
+    }
+
+    private void validateChallenger(Room room, PendingAction pending, Player challenger) {
+        if (challenger == null || !room.getPlayers().contains(challenger) || !challenger.isAlive()) {
+            throw new IllegalArgumentException("O contestador precisa ser um jogador vivo da sala");
+        }
+        if (challenger == pending.actor()) {
+            throw new IllegalArgumentException("O ator nao pode contestar a propria acao");
+        }
+        if (pending.action().requiresTarget() && challenger != pending.target()) {
+            throw new IllegalStateException("Apenas o alvo pode contestar esta acao");
+        }
+    }
+
+    private void startCardLoss(Room room, Player loser, CardLoss.Outcome outcome) {
+        if (loser.getHiddenCards().size() == 1) {
+            loser.loseCard(loser.getHiddenCards().getFirst());
+            finishCardLoss(room, outcome);
+            return;
+        }
+        room.setCardLoss(new CardLoss(loser, outcome));
+        room.changeState(GameState.CARD_SELECTION);
+    }
+
+    private void finishCardLoss(Room room, CardLoss.Outcome outcome) {
+        PendingAction pending = room.getPendingAction().orElse(null);
+        if (outcome == CardLoss.Outcome.APPLY_ACTION) {
+            applyEffect(room, pending);
+        }
+        room.clearPendingAction();
+        room.advanceTurn();
+    }
+
     private void applyEffect(Room room, PendingAction pending) {
         switch (pending.action()) {
             case TAXAR -> pending.actor().addCredits(TAXAR_GAIN);
@@ -126,6 +167,19 @@ public class ActionResolver {
         }
     }
 
+    private void resolveFailedChallenge(Room room, PendingAction pending, Player challenger, Card claimed) {
+        room.getDeck().returnCards(List.of(claimed));
+        pending.actor().replaceCard(claimed, room.getDeck().draw());
+        startCardLoss(room, challenger, CardLoss.Outcome.APPLY_ACTION);
+    }
+
+    private void resolveSuccessfulChallenge(Room room, PendingAction pending) {
+        ActionType action = pending.action();
+        if (!action.isOverclock()) {
+            pending.actor().addCredits(rules.costOf(action));
+        }
+        startCardLoss(room, pending.actor(), CardLoss.Outcome.END_TURN);
+    }
 }
 
 
