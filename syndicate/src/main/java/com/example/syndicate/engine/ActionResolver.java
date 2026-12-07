@@ -161,7 +161,7 @@ public class ActionResolver {
         switch (pending.action()) {
             case TAXAR -> pending.actor().addCredits(TAXAR_GAIN);
             case AJUDA_EXTERNA -> pending.actor().addCredits(AJUDA_EXTERNA_GAIN);
-            default -> throw new UnsupportedOperationException("A acao e diferente de taxar");
+            default -> throw new UnsupportedOperationException("Efeito ainda nao suportado: " + pending.action());
         }
     }
 
@@ -181,7 +181,7 @@ public class ActionResolver {
 
     private void openBlockWindow(Room room, Player actor, ActionType action){
         PendingAction pending = new PendingAction(actor, action, null);
-        rules.costOf(action);
+        actor.removeCredits(rules.costOf(action));
         room.setPendingAction(pending);
         room.changeState(GameState.BLOCK_WINDOW);
     }
