@@ -59,11 +59,10 @@ public class RoomRegistry {
     public void remove(String code){
 
         if(code == null || code.isBlank()){
-            throw new IllegalArgumentException("O codigo precisa estar presente");
+            return;
         }
 
-        String normalCode = normalize(code);
-        rooms.remove(normalCode);
+        rooms.remove(normalize(code));
     }
 
     public int size(){
