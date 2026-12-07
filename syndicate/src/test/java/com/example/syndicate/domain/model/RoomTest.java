@@ -14,6 +14,7 @@ import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 
 import com.example.syndicate.domain.enums.ActionType;
+import com.example.syndicate.domain.enums.CardType;
 import com.example.syndicate.domain.enums.GameState;
 
 public class RoomTest {
@@ -419,6 +420,111 @@ public class RoomTest {
                 () -> new CardLoss(null, CardLoss.Outcome.END_TURN));
         assertThrows(IllegalArgumentException.class,
                 () -> new CardLoss(player, null));
+    }
+
+    @Test
+    void getBlock_semBloqueio_devolveVazio() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+
+        // When / Then
+        assertTrue(room.getBlock().isEmpty());
+    }
+
+    @Test
+    void setBlock_naJanelaDeBloqueio_guardaOBloqueio() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        room.changeState(GameState.BLOCK_WINDOW);
+        Block block = new Block(room.getPlayers().get(1), new Card(CardType.MAGNATA));
+
+        // When
+        room.setBlock(block);
+
+        // Then
+        assertSame(block, room.getBlock().get());
+    }
+
+    @Test
+    void setBlock_comBloqueioNulo_lancaExcecao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        room.changeState(GameState.BLOCK_WINDOW);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> room.setBlock(null));
+    }
+
+    @Test
+    void setBlock_foraDaJanelaDeBloqueio_lancaExcecao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        Block block = new Block(room.getPlayers().get(1), new Card(CardType.MAGNATA));
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setBlock(block));
+        assertTrue(room.getBlock().isEmpty());
+    }
+
+    @Test
+    void setBlock_comOutroBloqueioPendente_lancaIllegalStateEMantemOPrimeiro() {
+        // Given
+        Room room = roomWithPlayers(3);
+        room.startGame(MIN_PLAYERS);
+        room.changeState(GameState.BLOCK_WINDOW);
+        Block first = new Block(room.getPlayers().get(1), new Card(CardType.MAGNATA));
+        Block second = new Block(room.getPlayers().get(2), new Card(CardType.MAGNATA));
+        room.setBlock(first);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setBlock(second));
+        assertSame(first, room.getBlock().get());
+    }
+
+    @Test
+    void setBlock_comOMesmoObjetoDuasVezes_lancaIllegalState() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        room.changeState(GameState.BLOCK_WINDOW);
+        Block block = new Block(room.getPlayers().get(1), new Card(CardType.MAGNATA));
+        room.setBlock(block);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setBlock(block));
+    }
+
+    @Test
+    void clearBlock_liberaASalaParaUmNovoBloqueio() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        room.changeState(GameState.BLOCK_WINDOW);
+        room.setBlock(new Block(room.getPlayers().get(1), new Card(CardType.MAGNATA)));
+
+        // When
+        room.clearBlock();
+
+        // Then
+        assertTrue(room.getBlock().isEmpty());
+        assertDoesNotThrow(() -> room.setBlock(
+                new Block(room.getPlayers().get(0), new Card(CardType.MAGNATA))));
+    }
+
+    @Test
+    void block_comCamposNulos_lancaExcecao() {
+        // Given
+        Player player = Player.human("p1", "Ana", 2);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> new Block(null, new Card(CardType.MAGNATA)));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Block(player, null));
     }
 
     private PendingAction coupAgainstNextPlayer(Room room) {

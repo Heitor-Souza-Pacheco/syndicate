@@ -27,6 +27,7 @@ public class Room {
     private final ReentrantLock lock = new ReentrantLock();
 
     private static final int INITIAL_CARDS = 2;
+    private Block block;
     private PendingAction pendingAction;
     private CardLoss cardLoss;
 
@@ -180,5 +181,29 @@ public class Room {
 
     public void clearCardLoss() {
         this.cardLoss = null;
+    }
+
+    public Optional<Block> getBlock(){
+        return Optional.ofNullable(block);
+    }
+
+    public void setBlock(Block newBlock){
+        if(newBlock == null){
+            throw new IllegalArgumentException("O block nao pode ser nulo");
+        }
+
+        if(state != GameState.BLOCK_WINDOW){
+            throw new IllegalStateException("O jogo nao esta na janela de block");
+        }
+
+        if (this.block != null) {
+            throw new IllegalStateException("Ja existe um bloqueio pendente");
+        }
+
+        this.block = newBlock;
+    }
+
+    public void clearBlock(){
+        this.block = null;
     }
 }
