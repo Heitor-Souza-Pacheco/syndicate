@@ -1,0 +1,500 @@
+package com.example.syndicate.engine;
+
+import com.example.syndicate.config.GameProperties;
+import com.example.syndicate.domain.enums.ActionType;
+import com.example.syndicate.domain.enums.CardType;
+import com.example.syndicate.domain.enums.GameState;
+import com.example.syndicate.domain.model.Card;
+import com.example.syndicate.domain.model.PendingAction;
+import com.example.syndicate.domain.model.Player;
+import com.example.syndicate.domain.model.Room;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+public class ActionResolverTest {
+
+    private static final int MAX_PLAYERS = 6;
+    private static final int MIN_PLAYERS = 2;
+    private static final int COUP_COST = 7;
+
+    private final GameProperties props = new GameProperties(2, 6, 2, 10, COUP_COST, 7, 7, 1500, 3800);
+    private final ActionResolver resolver = new ActionResolver(new ActionRules(props));
+
+    // ---------- validações do resolve ----------
+
+    @Test
+    void resolve_foraDeTurnStart_lancaExcecao() {
+        // Given
+        Room room = startedRoom(2);
+        Player actor = room.getCurrentPlayer();
+        room.changeState(GameState.CARD_SELECTION);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.resolve(room, actor, ActionType.RENDA, null));
+        assertEquals(2, actor.getCredits());
+    }
+
+    @Test
+    void resolve_comAtorQueNaoEODaVez_lancaExcecaoSemAlterarNada() {
+        // Given
+        Room room = startedRoom(2);
+        Player notCurrent = otherThan(room, room.getCurrentPlayer());
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.resolve(room, notCurrent, ActionType.RENDA, null));
+        assertEquals(2, notCurrent.getCredits());
+    }
+
+    @Test
+    void resolve_comAlvoEmAcaoQueNaoAceitaAlvo_lancaExcecao() {
+        // Given
+        Room room = startedRoom(2);
+        Player actor = room.getCurrentPlayer();
+        Player other = otherThan(room, actor);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.RENDA, other));
+        assertEquals(2, actor.getCredits());
+        assertSame(actor, room.getCurrentPlayer());
+    }
+
+    @Test
+    void resolve_comDezCreditosEAcaoDiferenteDeGolpe_lancaExcecao() {
+        // Given
+        Room room = startedRoom(2);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(8);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.RENDA, null));
+        assertEquals(10, actor.getCredits());
+    }
+
+    @Test
+    void resolve_comCreditosInsuficientes_lancaExcecao() {
+        // Given
+        Room room = startedRoom(2);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, target));
+        assertEquals(2, actor.getCredits());
+        assertEquals(2, target.getHiddenCards().size());
+    }
+
+    @Test
+    void resolve_comAcaoAindaNaoSuportada_lancaExcecao() {
+        // Given
+        Room room = startedRoom(2);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(3);
+        Player target = otherThan(room, actor);
+
+        // When / Then
+        assertThrows(UnsupportedOperationException.class,
+                () -> resolver.resolve(room, actor, ActionType.ELIMINAR, target));
+    }
+
+    // ---------- renda e ajuda externa ----------
+
+    @Test
+    void resolve_renda_somaUmCreditoEPassaAVez() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+
+        // When
+        resolver.resolve(room, actor, ActionType.RENDA, null);
+
+        // Then
+        assertEquals(3, actor.getCredits());
+        assertNotCurrent(room, actor);
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void resolve_ajudaExterna_somaDoisCreditosEPassaAVez() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+
+        // When
+        resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null);
+
+        // Then
+        assertEquals(4, actor.getCredits());
+        assertNotCurrent(room, actor);
+    }
+
+    // ---------- golpe de estado ----------
+
+    @Test
+    void golpe_comAlvoComDuasCartas_cobraEEsperaAEscolha() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(COUP_COST);
+        Player target = otherThan(room, actor);
+
+        // When
+        resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, target);
+
+        // Then
+        assertEquals(2, actor.getCredits());
+        assertEquals(GameState.CARD_SELECTION, room.getState());
+        assertTrue(room.getPendingAction().isPresent());
+        assertSame(actor, room.getPendingAction().get().actor());
+        assertSame(target, room.getPendingAction().get().target());
+        assertEquals(2, target.getHiddenCards().size());
+        assertSame(actor, room.getCurrentPlayer());
+    }
+
+    @Test
+    void golpe_comAlvoComUmaCarta_perdeAutomaticamenteEPassaAVez() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(COUP_COST);
+        Player target = otherThan(room, actor);
+        target.loseCard(target.getHiddenCards().getFirst());
+
+        // When
+        resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, target);
+
+        // Then
+        assertFalse(target.isAlive());
+        assertEquals(2, target.getRevealedCards().size());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+        assertEquals(2, actor.getCredits());
+    }
+
+    @Test
+    void golpe_comAlvoComEscudo_consomeOEscudoESemPerderCarta() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(COUP_COST);
+        Player target = otherThan(room, actor);
+        target.equipShield();
+
+        // When
+        resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, target);
+
+        // Then
+        assertFalse(target.isShielded());
+        assertEquals(2, target.getHiddenCards().size());
+        assertTrue(target.getRevealedCards().isEmpty());
+        assertEquals(2, actor.getCredits());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void golpe_comAlvoComEscudoEUmaCarta_oEscudoTemPrioridade() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(COUP_COST);
+        Player target = otherThan(room, actor);
+        target.loseCard(target.getHiddenCards().getFirst());
+        target.equipShield();
+
+        // When
+        resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, target);
+
+        // Then
+        assertTrue(target.isAlive());
+        assertEquals(1, target.getHiddenCards().size());
+        assertFalse(target.isShielded());
+    }
+
+    @Test
+    void golpe_semAlvo_lancaExcecaoSemCobrar() {
+        // Given
+        Room room = startedRoom(2);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(COUP_COST);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, null));
+        assertEquals(2 + COUP_COST, actor.getCredits());
+    }
+
+    @Test
+    void golpe_contraOProprioAtor_lancaExcecaoSemCobrar() {
+        // Given
+        Room room = startedRoom(2);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(COUP_COST);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, actor));
+        assertEquals(2 + COUP_COST, actor.getCredits());
+    }
+
+    @Test
+    void golpe_contraAlvoEliminado_lancaExcecaoSemCobrar() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(COUP_COST);
+        Player dead = otherThan(room, actor);
+        eliminate(dead);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, dead));
+        assertEquals(2 + COUP_COST, actor.getCredits());
+    }
+
+    @Test
+    void golpe_contraJogadorDeOutraSala_lancaExcecaoSemCobrar() {
+        // Given
+        Room room = startedRoom(2);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(COUP_COST);
+        Room otherRoom = startedRoom(2);
+        Player stranger = otherRoom.getCurrentPlayer();
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, stranger));
+        assertEquals(2 + COUP_COST, actor.getCredits());
+    }
+
+    @Test
+    void golpe_queEliminaOPenultimoJogador_encerraOJogo() {
+        // Given
+        Room room = startedRoom(2);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(COUP_COST);
+        Player target = otherThan(room, actor);
+        target.loseCard(target.getHiddenCards().getFirst());
+
+        // When
+        resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, target);
+
+        // Then
+        assertEquals(GameState.GAME_OVER, room.getState());
+        assertTrue(room.getWinner().isPresent());
+        assertSame(actor, room.getWinner().get());
+    }
+
+    @Test
+    void golpe_comDezCreditos_eAcaoObrigatoria() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(8);
+        Player target = otherThan(room, actor);
+
+        // When
+        resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, target);
+
+        // Then
+        assertEquals(3, actor.getCredits());
+        assertEquals(GameState.CARD_SELECTION, room.getState());
+    }
+
+    // ---------- chooseCardToLose ----------
+
+    @Test
+    void chooseCardToLose_comCartaDaMao_reveleACartaLimpaOPedidoEPassaAVez() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(COUP_COST);
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, target);
+        Card chosen = target.getHiddenCards().get(0);
+
+        // When
+        resolver.chooseCardToLose(room, target, chosen);
+
+        // Then
+        assertEquals(1, target.getHiddenCards().size());
+        assertEquals(List.of(chosen), target.getRevealedCards());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void chooseCardToLose_porJogadorQueNaoEOAlvo_lancaExcecaoEMantemOPedido() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(COUP_COST);
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, target);
+        Card card = actor.getHiddenCards().get(0);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.chooseCardToLose(room, actor, card));
+        assertTrue(room.getPendingAction().isPresent());
+        assertEquals(2, actor.getHiddenCards().size());
+        assertEquals(GameState.CARD_SELECTION, room.getState());
+    }
+
+    @Test
+    void chooseCardToLose_comCartaForaDaMao_lancaExcecaoEMantemOPedido() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(COUP_COST);
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, target);
+        Card notInHand = cardMissingFrom(target);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.chooseCardToLose(room, target, notInHand));
+        assertTrue(room.getPendingAction().isPresent());
+        assertEquals(2, target.getHiddenCards().size());
+        assertEquals(GameState.CARD_SELECTION, room.getState());
+    }
+
+    @Test
+    void chooseCardToLose_aposErroDeCarta_permiteNovaTentativaComCartaValida() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(COUP_COST);
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, target);
+        Card notInHand = cardMissingFrom(target);
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.chooseCardToLose(room, target, notInHand));
+        Card valid = target.getHiddenCards().get(0);
+
+        // When
+        resolver.chooseCardToLose(room, target, valid);
+
+        // Then
+        assertEquals(1, target.getHiddenCards().size());
+        assertTrue(room.getPendingAction().isEmpty());
+    }
+
+    @Test
+    void chooseCardToLose_foraDeCardSelection_lancaExcecao() {
+        // Given
+        Room room = startedRoom(2);
+        Player player = room.getCurrentPlayer();
+        Card card = player.getHiddenCards().get(0);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.chooseCardToLose(room, player, card));
+        assertEquals(2, player.getHiddenCards().size());
+    }
+
+    @Test
+    void chooseCardToLose_semPedidoPendenteEmCardSelection_lancaExcecao() {
+        // Given
+        Room room = startedRoom(2);
+        Player player = room.getCurrentPlayer();
+        Card card = player.getHiddenCards().get(0);
+        room.changeState(GameState.CARD_SELECTION);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.chooseCardToLose(room, player, card));
+    }
+
+    @Test
+    void chooseCardToLose_queEliminaOAlvoEDeixaUmVivo_encerraOJogo() {
+        // Given
+        Room room = startedRoom(2);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(COUP_COST);
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.GOLPE_DE_ESTADO, target);
+        target.loseCard(target.getHiddenCards().get(0));
+        Card last = target.getHiddenCards().get(0);
+
+        // When
+        resolver.chooseCardToLose(room, target, last);
+
+        // Then
+        assertFalse(target.isAlive());
+        assertEquals(GameState.GAME_OVER, room.getState());
+        assertSame(actor, room.getWinner().get());
+    }
+
+    @Test
+    void doisGolpesSeguidos_oSegundoNaoEBloqueadoPeloPedidoDoPrimeiro() {
+        // Given
+        Room room = startedRoom(3);
+        Player first = room.getCurrentPlayer();
+        first.addCredits(COUP_COST);
+        Player target = otherThan(room, first);
+        resolver.resolve(room, first, ActionType.GOLPE_DE_ESTADO, target);
+        resolver.chooseCardToLose(room, target, target.getHiddenCards().get(0));
+
+        Player second = room.getCurrentPlayer();
+        second.addCredits(COUP_COST);
+        Player secondTarget = otherThan(room, second);
+
+        // When / Then
+        resolver.resolve(room, second, ActionType.GOLPE_DE_ESTADO, secondTarget);
+        assertEquals(GameState.CARD_SELECTION, room.getState());
+    }
+
+    // ---------- auxiliares ----------
+
+    private Room startedRoom(int playerCount) {
+        Room room = new Room("r" + System.nanoTime());
+        for (int i = 0; i < playerCount; i++) {
+            room.addPlayer(Player.human("p" + i, "Jogador" + i, 2), MAX_PLAYERS);
+        }
+        room.startGame(MIN_PLAYERS);
+        return room;
+    }
+
+    private Player otherThan(Room room, Player player) {
+        return room.getPlayers().stream()
+                .filter(candidate -> candidate != player)
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private void assertNotCurrent(Room room, Player player) {
+        assertTrue(room.getCurrentPlayer() != player,
+                "A vez deveria ter passado para outro jogador");
+    }
+
+    private void eliminate(Player player) {
+        for (Card card : player.getHiddenCards()) {
+            player.loseCard(card);
+        }
+    }
+
+    private Card cardMissingFrom(Player player) {
+        for (CardType type : CardType.values()) {
+            Card candidate = new Card(type);
+            if (!player.getHiddenCards().contains(candidate)) {
+                return candidate;
+            }
+        }
+        throw new IllegalStateException("Todas as classes estao na mao do jogador");
+    }
+}
