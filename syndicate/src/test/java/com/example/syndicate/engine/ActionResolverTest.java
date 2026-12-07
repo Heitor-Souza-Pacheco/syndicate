@@ -5,7 +5,6 @@ import com.example.syndicate.domain.enums.ActionType;
 import com.example.syndicate.domain.enums.CardType;
 import com.example.syndicate.domain.enums.GameState;
 import com.example.syndicate.domain.model.Card;
-import com.example.syndicate.domain.model.PendingAction;
 import com.example.syndicate.domain.model.Player;
 import com.example.syndicate.domain.model.Room;
 import org.junit.jupiter.api.Test;
@@ -457,6 +456,133 @@ public class ActionResolverTest {
         // When / Then
         resolver.resolve(room, second, ActionType.GOLPE_DE_ESTADO, secondTarget);
         assertEquals(GameState.CARD_SELECTION, room.getState());
+    }
+
+    // ---------- taxar e janela de contestacao ----------
+
+    @Test
+    void taxar_abreAJanelaDeContestacaoSemAplicarOEfeito() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+
+        // When
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+
+        // Then
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertTrue(room.getPendingAction().isPresent());
+        assertSame(actor, room.getPendingAction().get().actor());
+        assertEquals(ActionType.TAXAR, room.getPendingAction().get().action());
+        assertEquals(2, actor.getCredits());
+        assertSame(actor, room.getCurrentPlayer());
+    }
+
+    @Test
+    void taxar_comAlvo_lancaExcecaoSemAbrirAJanela() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player other = otherThan(room, actor);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.TAXAR, other));
+        assertEquals(GameState.TURN_START, room.getState());
+        assertTrue(room.getPendingAction().isEmpty());
+    }
+
+    @Test
+    void taxar_comDezCreditos_lancaExcecaoPoisOGolpeEObrigatorio() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(8);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.TAXAR, null));
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void closeWindow_aposTaxar_somaTresCreditosLimpaOPedidoEPassaAVez() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(5, actor.getCredits());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void closeWindow_foraDaJanelaDeContestacao_lancaExcecao() {
+        // Given
+        Room room = startedRoom(2);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.closeWindow(room));
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void closeWindow_semPedidoPendente_lancaExcecao() {
+        // Given
+        Room room = startedRoom(2);
+        room.changeState(GameState.CHALLENGE_WINDOW);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.closeWindow(room));
+    }
+
+    @Test
+    void closeWindow_chamadoDuasVezes_aSegundaLancaExcecaoENaoSomaDeNovo() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+        resolver.closeWindow(room);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.closeWindow(room));
+        assertEquals(5, actor.getCredits());
+    }
+
+    @Test
+    void taxar_duasVezesSeguidas_oSegundoPedidoNaoEBloqueadoPeloPrimeiro() {
+        // Given
+        Room room = startedRoom(3);
+        Player first = room.getCurrentPlayer();
+        resolver.resolve(room, first, ActionType.TAXAR, null);
+        resolver.closeWindow(room);
+        Player second = room.getCurrentPlayer();
+
+        // When
+        resolver.resolve(room, second, ActionType.TAXAR, null);
+
+        // Then
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertSame(second, room.getPendingAction().get().actor());
+    }
+
+    @Test
+    void resolve_comJanelaDeContestacaoAberta_naoAceitaNovaAcao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.resolve(room, actor, ActionType.RENDA, null));
+        assertEquals(2, actor.getCredits());
     }
 
     // ---------- auxiliares ----------

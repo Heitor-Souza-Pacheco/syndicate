@@ -11,6 +11,7 @@ public class ActionResolver {
 
     private static final int RENDA_GAIN = 1;
     private static final int AJUDA_EXTERNA_GAIN = 2;
+    private static final int TAXAR_GAIN = 3;
 
     private final ActionRules rules;
 
@@ -47,6 +48,9 @@ public class ActionResolver {
             }
 
             case GOLPE_DE_ESTADO -> {resolveCoup(room, actor, target);}
+
+            case TAXAR -> openChallengeWindow(room, actor, action, target);
+
 
             default -> throw new UnsupportedOperationException("Acao ainda nao suportada pelo resolver: " + action);
         }
@@ -94,6 +98,34 @@ public class ActionResolver {
         room.clearPendingAction();
         room.advanceTurn();
     }
+
+    private void openChallengeWindow(Room room, Player actor, ActionType action, Player target) {
+        PendingAction pending = new PendingAction(actor, action, target);
+        actor.removeCredits(rules.costOf(action));
+        room.setPendingAction(pending);
+        room.changeState(GameState.CHALLENGE_WINDOW);
+    }
+
+    public void closeWindow(Room room) {
+        if (room.getState() != GameState.CHALLENGE_WINDOW) {
+            throw new IllegalStateException("O estado do jogo nao esta aberto a contestacoes");
+        }
+
+        PendingAction pending = room.getPendingAction()
+                .orElseThrow(() -> new IllegalStateException("Nao existe nenhuma acao pendente no momento"));
+
+        applyEffect(room, pending);
+        room.clearPendingAction();
+        room.advanceTurn();
+    }
+
+    private void applyEffect(Room room, PendingAction pending) {
+        switch (pending.action()) {
+            case TAXAR -> pending.actor().addCredits(TAXAR_GAIN);
+            default -> throw new UnsupportedOperationException("A acao e diferente de taxar");
+        }
+    }
+
 }
 
 
