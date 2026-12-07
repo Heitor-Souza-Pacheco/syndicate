@@ -41,10 +41,7 @@ public class ActionResolver {
                 room.advanceTurn();
             }
 
-            case AJUDA_EXTERNA -> {
-                actor.addCredits(AJUDA_EXTERNA_GAIN);
-                room.advanceTurn();
-            }
+            case AJUDA_EXTERNA -> openBlockWindow(room, actor, action);
 
             case GOLPE_DE_ESTADO -> {resolveCoup(room, actor, target);}
 
@@ -97,7 +94,7 @@ public class ActionResolver {
     }
 
     public void closeWindow(Room room) {
-        if (room.getState() != GameState.CHALLENGE_WINDOW) {
+        if (room.getState() != GameState.CHALLENGE_WINDOW && room.getState() != GameState.BLOCK_WINDOW) {
             throw new IllegalStateException("O estado do jogo nao esta aberto a contestacoes");
         }
 
@@ -163,6 +160,7 @@ public class ActionResolver {
     private void applyEffect(Room room, PendingAction pending) {
         switch (pending.action()) {
             case TAXAR -> pending.actor().addCredits(TAXAR_GAIN);
+            case AJUDA_EXTERNA -> pending.actor().addCredits(AJUDA_EXTERNA_GAIN);
             default -> throw new UnsupportedOperationException("A acao e diferente de taxar");
         }
     }
@@ -179,6 +177,13 @@ public class ActionResolver {
             pending.actor().addCredits(rules.costOf(action));
         }
         startCardLoss(room, pending.actor(), CardLoss.Outcome.END_TURN);
+    }
+
+    private void openBlockWindow(Room room, Player actor, ActionType action){
+        PendingAction pending = new PendingAction(actor, action, null);
+        rules.costOf(action);
+        room.setPendingAction(pending);
+        room.changeState(GameState.BLOCK_WINDOW);
     }
 }
 

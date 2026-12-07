@@ -126,7 +126,7 @@ public class ActionResolverTest {
     }
 
     @Test
-    void resolve_ajudaExterna_somaDoisCreditosEPassaAVez() {
+    void resolve_ajudaExterna_abreAJanelaDeBloqueioSemSomarOsCreditos() {
         // Given
         Room room = startedRoom(3);
         Player actor = room.getCurrentPlayer();
@@ -135,8 +135,82 @@ public class ActionResolverTest {
         resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null);
 
         // Then
+        assertEquals(GameState.BLOCK_WINDOW, room.getState());
+        assertTrue(room.getPendingAction().isPresent());
+        assertSame(actor, room.getPendingAction().get().actor());
+        assertEquals(ActionType.AJUDA_EXTERNA, room.getPendingAction().get().action());
+        assertEquals(2, actor.getCredits());
+        assertSame(actor, room.getCurrentPlayer());
+    }
+
+    @Test
+    void closeWindow_aposAjudaExterna_somaDoisCreditosLimpaOPedidoEPassaAVez() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
         assertEquals(4, actor.getCredits());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
         assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void closeWindow_aposAjudaExterna_chamadoDuasVezes_naoSomaDeNovo() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null);
+        resolver.closeWindow(room);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.closeWindow(room));
+        assertEquals(4, actor.getCredits());
+    }
+
+    @Test
+    void resolve_ajudaExterna_comAlvo_lancaExcecaoSemAbrirAJanela() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player other = otherThan(room, actor);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, other));
+        assertEquals(GameState.TURN_START, room.getState());
+        assertTrue(room.getPendingAction().isEmpty());
+    }
+
+    @Test
+    void resolve_ajudaExterna_comDezCreditos_lancaExcecaoPoisOGolpeEObrigatorio() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(8);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null));
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void challenge_duranteAJanelaDeBloqueio_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player other = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.challenge(room, other));
+        assertEquals(GameState.BLOCK_WINDOW, room.getState());
     }
 
     // ---------- golpe de estado ----------
