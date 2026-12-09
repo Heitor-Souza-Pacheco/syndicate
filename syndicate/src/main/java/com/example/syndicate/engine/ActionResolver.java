@@ -102,8 +102,12 @@ public class ActionResolver {
         PendingAction pending = room.getPendingAction()
                 .orElseThrow(() -> new IllegalStateException("Nao existe nenhuma acao pendente no momento"));
 
-        applyEffect(room, pending);
+        // Com um bloqueio ativo e sem contestacao, o bloqueio vale e a acao e cancelada.
+        if (room.getBlock().isEmpty()) {
+            applyEffect(room, pending);
+        }
         room.clearPendingAction();
+        room.clearBlock();
         room.advanceTurn();
     }
 
@@ -115,6 +119,14 @@ public class ActionResolver {
         PendingAction pending = room.getPendingAction()
                 .orElseThrow(() -> new IllegalStateException("O jogo nao possui nenhuma acao pendente"));
 
+        if (room.getBlock().isPresent()) {
+            challengeBlock(room, pending, challenger);
+        } else {
+            challengeAction(room, pending, challenger);
+        }
+    }
+
+    private void challengeAction(Room room, PendingAction pending, Player challenger) {
         validateChallenger(room, pending, challenger);
 
         Card claimed = new Card(pending.action().requiredCard());
@@ -124,6 +136,53 @@ public class ActionResolver {
             resolveFailedChallenge(room, pending, challenger, claimed);
         } else {
             resolveSuccessfulChallenge(room, pending);
+        }
+    }
+
+    private void challengeBlock(Room room, PendingAction pending, Player challenger) {
+
+        Block block = room.getBlock().orElseThrow();
+        validateBlockChallenge(room, pending, block, challenger);
+        
+        Card claimed = block.claimed();
+        boolean blockerHasCard = block.blocker().getHiddenCards().contains(claimed);
+
+        if (blockerHasCard) {
+            resolveFailedBlockChallenge(room, block, challenger, claimed);
+        } else {
+            resolveSuccessfulBlockChallenge(room, block);
+        }
+    }
+
+    /**
+     * O bloqueador tinha a carta: o contestador perde uma carta e o bloqueio vale,
+     * entao a acao e cancelada (o custo pago nao e devolvido).
+     */
+    private void resolveFailedBlockChallenge(Room room, Block block, Player challenger, Card claimed) {
+        room.getDeck().returnCards(List.of(claimed));
+        block.blocker().replaceCard(claimed, room.getDeck().draw());
+        startCardLoss(room, challenger, CardLoss.Outcome.END_TURN);
+    }
+
+    /**
+     * O bloqueador blefou: ele perde uma carta e o bloqueio cai, entao a acao segue.
+     */
+    private void resolveSuccessfulBlockChallenge(Room room, Block block) {
+        startCardLoss(room, block.blocker(), CardLoss.Outcome.APPLY_ACTION);
+    }
+
+    private void validateBlockChallenge(Room room, PendingAction pending, Block block, Player challenger) {
+
+        if (challenger == null || !room.getPlayers().contains(challenger) || !challenger.isAlive()) {
+            throw new IllegalArgumentException("O contestador precisa ser um jogador vivo da sala");
+        }
+
+        if (challenger == block.blocker()) {
+            throw new IllegalArgumentException("O bloqueador nao pode contestar o proprio bloqueio");
+        }
+
+        if (pending.action().requiresTarget() && challenger != pending.actor()) {
+            throw new IllegalStateException("Apenas o ator pode contestar este bloqueio");
         }
     }
 
@@ -188,6 +247,7 @@ public class ActionResolver {
             applyEffect(room, pending);
         }
         room.clearPendingAction();
+        room.clearBlock();
         room.advanceTurn();
     }
 

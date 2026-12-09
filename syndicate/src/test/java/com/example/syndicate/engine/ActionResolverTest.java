@@ -1077,6 +1077,249 @@ public class ActionResolverTest {
         assertEquals(4, actor.getCredits());
     }
 
+    // ---------- contestacao do bloqueio ----------
+
+    /** Ajuda externa do jogador da vez, bloqueada por outro jogador alegando MAGNATA. */
+    private Room roomWithBlockedAjudaExterna(int playerCount, CardType blockerHand) {
+        Room room = startedRoom(playerCount);
+        Player actor = room.getCurrentPlayer();
+        Player blocker = otherThan(room, actor);
+        giveHand(blocker, blockerHand, blockerHand);
+        resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null);
+        resolver.block(room, blocker, CardType.MAGNATA);
+        return room;
+    }
+
+    private Player blockerOf(Room room) {
+        return room.getBlock().orElseThrow().blocker();
+    }
+
+    @Test
+    void closeWindow_comBloqueioSemContestacao_cancelaAAcaoEPassaAVez() {
+        // Given
+        Room room = roomWithBlockedAjudaExterna(3, CardType.MAGNATA);
+        Player actor = room.getPendingAction().get().actor();
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(2, actor.getCredits());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertTrue(room.getBlock().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void challenge_deBloqueioVerdadeiro_contestadorPerdeEABlocagemVale() {
+        // Given
+        Room room = roomWithBlockedAjudaExterna(3, CardType.MAGNATA);
+        Player actor = room.getPendingAction().get().actor();
+        Player blocker = blockerOf(room);
+
+        // When
+        resolver.challenge(room, actor);
+
+        // Then
+        assertEquals(GameState.CARD_SELECTION, room.getState());
+        assertSame(actor, room.getCardLoss().get().loser());
+        assertEquals(CardLoss.Outcome.END_TURN, room.getCardLoss().get().outcome());
+        assertEquals(2, blocker.getHiddenCards().size());
+    }
+
+    @Test
+    void chooseCardToLose_aposBloqueioVerdadeiroContestado_naoAplicaOEfeitoELimpaTudo() {
+        // Given
+        Room room = roomWithBlockedAjudaExterna(3, CardType.MAGNATA);
+        Player actor = room.getPendingAction().get().actor();
+        resolver.challenge(room, actor);
+
+        // When
+        resolver.chooseCardToLose(room, actor, actor.getHiddenCards().get(0));
+
+        // Then
+        assertEquals(2, actor.getCredits());
+        assertEquals(1, actor.getHiddenCards().size());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertTrue(room.getBlock().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void challenge_deBloqueioVerdadeiro_trocaACartaDoBloqueadorComOBaralho() {
+        // Given
+        Room room = roomWithBlockedAjudaExterna(3, CardType.MAGNATA);
+        Player actor = room.getPendingAction().get().actor();
+        Player blocker = blockerOf(room);
+        int deckSizeBefore = room.getDeck().size();
+
+        // When
+        resolver.challenge(room, actor);
+
+        // Then
+        assertEquals(deckSizeBefore, room.getDeck().size());
+        assertEquals(2, blocker.getHiddenCards().size());
+    }
+
+    @Test
+    void challenge_deBloqueioBlefado_bloqueadorPerdeEAAcaoSegue() {
+        // Given
+        Room room = roomWithBlockedAjudaExterna(3, CardType.HACKER);
+        Player actor = room.getPendingAction().get().actor();
+        Player blocker = blockerOf(room);
+
+        // When
+        resolver.challenge(room, actor);
+
+        // Then
+        assertEquals(GameState.CARD_SELECTION, room.getState());
+        assertSame(blocker, room.getCardLoss().get().loser());
+        assertEquals(CardLoss.Outcome.APPLY_ACTION, room.getCardLoss().get().outcome());
+    }
+
+    @Test
+    void chooseCardToLose_aposBloqueioBlefado_aplicaOEfeitoELimpaTudo() {
+        // Given
+        Room room = roomWithBlockedAjudaExterna(3, CardType.HACKER);
+        Player actor = room.getPendingAction().get().actor();
+        Player blocker = blockerOf(room);
+        resolver.challenge(room, actor);
+
+        // When
+        resolver.chooseCardToLose(room, blocker, blocker.getHiddenCards().get(0));
+
+        // Then
+        assertEquals(4, actor.getCredits());
+        assertEquals(1, blocker.getHiddenCards().size());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertTrue(room.getBlock().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void challenge_deBloqueioBlefadoComBloqueadorDeCartaUnica_eliminaEAplicaOEfeito() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player blocker = otherThan(room, actor);
+        giveHand(blocker, CardType.HACKER, CardType.HACKER);
+        blocker.loseCard(blocker.getHiddenCards().getFirst());
+        resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null);
+        resolver.block(room, blocker, CardType.MAGNATA);
+
+        // When
+        resolver.challenge(room, actor);
+
+        // Then
+        assertFalse(blocker.isAlive());
+        assertEquals(4, actor.getCredits());
+        assertTrue(room.getBlock().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void challenge_deBloqueioVerdadeiroComContestadorDeCartaUnica_eliminaOContestador() {
+        // Given
+        Room room = roomWithBlockedAjudaExterna(3, CardType.MAGNATA);
+        Player actor = room.getPendingAction().get().actor();
+        actor.loseCard(actor.getHiddenCards().getFirst());
+
+        // When
+        resolver.challenge(room, actor);
+
+        // Then
+        assertFalse(actor.isAlive());
+        assertEquals(2, actor.getCredits());
+        assertTrue(room.getBlock().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void challenge_deBloqueioPorTerceiro_naAjudaExternaEPermitido() {
+        // Given
+        Room room = roomWithBlockedAjudaExterna(4, CardType.MAGNATA);
+        Player actor = room.getPendingAction().get().actor();
+        Player blocker = blockerOf(room);
+        Player third = room.getPlayers().stream()
+                .filter(player -> player != actor && player != blocker)
+                .findFirst()
+                .orElseThrow();
+
+        // When
+        resolver.challenge(room, third);
+
+        // Then
+        assertSame(third, room.getCardLoss().get().loser());
+    }
+
+    @Test
+    void challenge_deBloqueioPeloProprioBloqueador_lancaExcecao() {
+        // Given
+        Room room = roomWithBlockedAjudaExterna(3, CardType.MAGNATA);
+        Player blocker = blockerOf(room);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> resolver.challenge(room, blocker));
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertTrue(room.getBlock().isPresent());
+    }
+
+    @Test
+    void challenge_deBloqueioPorJogadorDeOutraSala_lancaExcecao() {
+        // Given
+        Room room = roomWithBlockedAjudaExterna(3, CardType.MAGNATA);
+        Player stranger = startedRoom(2).getCurrentPlayer();
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> resolver.challenge(room, stranger));
+    }
+
+    @Test
+    void challenge_deBloqueioPorJogadorEliminado_lancaExcecao() {
+        // Given
+        Room room = roomWithBlockedAjudaExterna(4, CardType.MAGNATA);
+        Player actor = room.getPendingAction().get().actor();
+        Player blocker = blockerOf(room);
+        Player dead = room.getPlayers().stream()
+                .filter(player -> player != actor && player != blocker)
+                .findFirst()
+                .orElseThrow();
+        eliminate(dead);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> resolver.challenge(room, dead));
+    }
+
+    @Test
+    void closeWindow_depoisDeContestarOBloqueio_lancaExcecao() {
+        // Given
+        Room room = roomWithBlockedAjudaExterna(3, CardType.MAGNATA);
+        Player actor = room.getPendingAction().get().actor();
+        resolver.challenge(room, actor);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.closeWindow(room));
+    }
+
+    @Test
+    void ajudaExterna_aposBloqueioCancelado_proximaAcaoNaoHerdaOBloqueio() {
+        // Given
+        Room room = roomWithBlockedAjudaExterna(3, CardType.MAGNATA);
+        resolver.closeWindow(room);
+        Player next = room.getCurrentPlayer();
+
+        // When
+        resolver.resolve(room, next, ActionType.AJUDA_EXTERNA, null);
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(4, next.getCredits());
+        assertTrue(room.getBlock().isEmpty());
+    }
+
     // ---------- auxiliares ----------
 
     private Room startedRoom(int playerCount) {
