@@ -1,6 +1,7 @@
 package com.example.syndicate.engine;
 
 import com.example.syndicate.domain.enums.ActionType;
+import com.example.syndicate.domain.enums.CardType;
 import com.example.syndicate.domain.enums.GameState;
 import com.example.syndicate.domain.model.*;
 
@@ -123,6 +124,39 @@ public class ActionResolver {
             resolveFailedChallenge(room, pending, challenger, claimed);
         } else {
             resolveSuccessfulChallenge(room, pending);
+        }
+    }
+
+    public void block(Room room, Player player, CardType cardType){
+
+        if(room.getState() != GameState.BLOCK_WINDOW){
+            throw new IllegalStateException("O estado do jogo nao permite bloqueios");
+        }
+
+        PendingAction pendingAction = room.getPendingAction().orElseThrow(() -> new IllegalStateException("Nao encontramos uma acao pendente"));
+
+        validateBlock(room, player, pendingAction);
+
+        if(!cardType.canBlock(pendingAction.action())){
+            throw new IllegalArgumentException("A carta nao pode bloquear esta acao");
+        }
+
+        room.setBlock(new Block(player, new Card(cardType)));
+        room.changeState(GameState.CHALLENGE_WINDOW);
+    }
+
+    private void validateBlock(Room room, Player blocker, PendingAction pending) {
+
+        if (blocker == null || !room.getPlayers().contains(blocker) || !blocker.isAlive()) {
+            throw new IllegalArgumentException("O bloqueador precisa ser um jogador vivo da sala");
+        }
+
+        if (blocker == pending.actor()) {
+            throw new IllegalArgumentException("O ator nao pode bloquear a propria acao");
+        }
+
+        if (pending.action().requiresTarget() && blocker != pending.target()) {
+            throw new IllegalStateException("Apenas o alvo pode bloquear esta acao");
         }
     }
 

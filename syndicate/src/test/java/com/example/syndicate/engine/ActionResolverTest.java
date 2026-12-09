@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -898,6 +899,182 @@ public class ActionResolverTest {
         // When / Then
         assertThrows(IllegalStateException.class, () -> resolver.closeWindow(room));
         assertEquals(2, actor.getCredits());
+    }
+
+    // ---------- bloqueio ----------
+
+    @Test
+    void block_ajudaExternaBloqueadaPorMagnata_guardaOBloqueioEAbreAContestacao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player blocker = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null);
+
+        // When
+        resolver.block(room, blocker, CardType.MAGNATA);
+
+        // Then
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertTrue(room.getBlock().isPresent());
+        assertSame(blocker, room.getBlock().get().blocker());
+        assertEquals(new Card(CardType.MAGNATA), room.getBlock().get().claimed());
+        assertTrue(room.getPendingAction().isPresent());
+        assertEquals(2, actor.getCredits());
+    }
+
+    @Test
+    void block_comQualquerJogadorVivoMenosOAtor_ePermitidoNaAjudaExterna() {
+        // Given
+        Room room = startedRoom(4);
+        Player actor = room.getCurrentPlayer();
+        Player blocker = room.getPlayers().stream()
+                .filter(player -> player != actor)
+                .skip(2)
+                .findFirst()
+                .orElseThrow();
+        resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null);
+
+        // When
+        resolver.block(room, blocker, CardType.MAGNATA);
+
+        // Then
+        assertSame(blocker, room.getBlock().get().blocker());
+    }
+
+    @Test
+    void block_porQuemNaoTemACarta_eAceitoPoisBloquearPodeSerBlefe() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player blocker = otherThan(room, actor);
+        giveHand(blocker, CardType.HACKER, CardType.HACKER);
+        resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null);
+
+        // When / Then
+        assertDoesNotThrow(() -> resolver.block(room, blocker, CardType.MAGNATA));
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+    }
+
+    @Test
+    void block_comCartaQueNaoBloqueiaAAcao_lancaExcecaoSemAlterarNada() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player blocker = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.block(room, blocker, CardType.HACKER));
+        assertEquals(GameState.BLOCK_WINDOW, room.getState());
+        assertTrue(room.getBlock().isEmpty());
+    }
+
+    @Test
+    void block_peloProprioAtor_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.block(room, actor, CardType.MAGNATA));
+        assertEquals(GameState.BLOCK_WINDOW, room.getState());
+        assertTrue(room.getBlock().isEmpty());
+    }
+
+    @Test
+    void block_porJogadorDeOutraSala_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        resolver.resolve(room, room.getCurrentPlayer(), ActionType.AJUDA_EXTERNA, null);
+        Player stranger = startedRoom(2).getCurrentPlayer();
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.block(room, stranger, CardType.MAGNATA));
+        assertTrue(room.getBlock().isEmpty());
+    }
+
+    @Test
+    void block_porJogadorEliminado_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player dead = otherThan(room, actor);
+        eliminate(dead);
+        resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.block(room, dead, CardType.MAGNATA));
+    }
+
+    @Test
+    void block_comBloqueadorNulo_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        resolver.resolve(room, room.getCurrentPlayer(), ActionType.AJUDA_EXTERNA, null);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.block(room, null, CardType.MAGNATA));
+    }
+
+    @Test
+    void block_foraDaJanelaDeBloqueio_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player blocker = otherThan(room, room.getCurrentPlayer());
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.block(room, blocker, CardType.MAGNATA));
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void block_semPedidoPendente_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player blocker = otherThan(room, room.getCurrentPlayer());
+        room.changeState(GameState.BLOCK_WINDOW);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.block(room, blocker, CardType.MAGNATA));
+    }
+
+    @Test
+    void block_segundoBloqueio_lancaExcecaoPoisAJanelaJaMudou() {
+        // Given
+        Room room = startedRoom(4);
+        Player actor = room.getCurrentPlayer();
+        List<Player> others = room.getPlayers().stream().filter(player -> player != actor).toList();
+        resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null);
+        resolver.block(room, others.get(0), CardType.MAGNATA);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.block(room, others.get(1), CardType.MAGNATA));
+        assertSame(others.get(0), room.getBlock().get().blocker());
+    }
+
+    @Test
+    void block_aposFecharAJanela_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player blocker = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.AJUDA_EXTERNA, null);
+        resolver.closeWindow(room);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.block(room, blocker, CardType.MAGNATA));
+        assertEquals(4, actor.getCredits());
     }
 
     // ---------- auxiliares ----------
