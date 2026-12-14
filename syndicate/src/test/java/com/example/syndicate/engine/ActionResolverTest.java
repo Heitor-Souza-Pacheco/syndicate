@@ -1,15 +1,5 @@
 package com.example.syndicate.engine;
 
-import com.example.syndicate.config.GameProperties;
-import com.example.syndicate.domain.enums.ActionType;
-import com.example.syndicate.domain.enums.CardType;
-import com.example.syndicate.domain.enums.GameState;
-import com.example.syndicate.domain.model.Card;
-import com.example.syndicate.domain.model.CardLoss;
-import com.example.syndicate.domain.model.Player;
-import com.example.syndicate.domain.model.Room;
-import org.junit.jupiter.api.Test;
-
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -18,6 +8,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
+
+import com.example.syndicate.config.GameProperties;
+import com.example.syndicate.domain.enums.ActionType;
+import com.example.syndicate.domain.enums.CardType;
+import com.example.syndicate.domain.enums.GameState;
+import com.example.syndicate.domain.model.Card;
+import com.example.syndicate.domain.model.CardLoss;
+import com.example.syndicate.domain.model.Player;
+import com.example.syndicate.domain.model.Room;
 
 public class ActionResolverTest {
 
@@ -101,12 +101,10 @@ public class ActionResolverTest {
         // Given
         Room room = startedRoom(2);
         Player actor = room.getCurrentPlayer();
-        actor.addCredits(3);
-        Player target = otherThan(room, actor);
 
         // When / Then
         assertThrows(UnsupportedOperationException.class,
-                () -> resolver.resolve(room, actor, ActionType.ELIMINAR, target));
+                () -> resolver.resolve(room, actor, ActionType.INFILTRAR, null));
     }
 
     // ---------- renda e ajuda externa ----------
@@ -1320,6 +1318,204 @@ public class ActionResolverTest {
         assertTrue(room.getBlock().isEmpty());
     }
 
+    // ---------- eliminar (ainda sem a janela de bloqueio) ----------
+
+    private static final int ELIMINAR_COST = 3;
+
+    /** Sala com o jogador da vez segurando um SICARIO e creditos para eliminar. */
+    private Room roomReadyToEliminate(int playerCount) {
+        Room room = startedRoom(playerCount);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.SICARIO, CardType.HACKER);
+        actor.addCredits(ELIMINAR_COST);
+        return room;
+    }
+
+    @Test
+    void eliminar_abreAJanelaDeContestacaoECobraOCusto() {
+        // Given
+        Room room = roomReadyToEliminate(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+
+        // When
+        resolver.resolve(room, actor, ActionType.ELIMINAR, target);
+
+        // Then
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertSame(target, room.getPendingAction().get().target());
+        assertEquals(2, actor.getCredits());
+        assertEquals(2, target.getHiddenCards().size());
+    }
+
+    @Test
+    void eliminar_semCreditos_lancaExcecaoSemAbrirAJanela() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.ELIMINAR, target));
+        assertEquals(GameState.TURN_START, room.getState());
+        assertEquals(2, actor.getCredits());
+    }
+
+    @Test
+    void eliminar_semAlvo_lancaExcecaoSemCobrar() {
+        // Given
+        Room room = roomReadyToEliminate(3);
+        Player actor = room.getCurrentPlayer();
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.ELIMINAR, null));
+        assertEquals(2 + ELIMINAR_COST, actor.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void eliminar_semContestacao_alvoEscolheACartaEAVezPassaUmaVez() {
+        // Given
+        Room room = roomReadyToEliminate(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.ELIMINAR, target);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(GameState.CARD_SELECTION, room.getState());
+        assertSame(target, room.getCardLoss().get().loser());
+        assertEquals(CardLoss.Outcome.END_TURN, room.getCardLoss().get().outcome());
+
+        // When
+        resolver.chooseCardToLose(room, target, target.getHiddenCards().get(0));
+
+        // Then
+        assertEquals(1, target.getHiddenCards().size());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertTrue(room.getCardLoss().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void eliminar_semContestacaoComAlvoDeCartaUnica_eliminaOAlvoEAVezPassaUmaVez() {
+        // Given
+        Room room = roomReadyToEliminate(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+        target.loseCard(target.getHiddenCards().getFirst());
+        resolver.resolve(room, actor, ActionType.ELIMINAR, target);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertFalse(target.isAlive());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertTrue(room.getCardLoss().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void eliminar_queDerrubaOUltimoOponente_encerraOJogo() {
+        // Given
+        Room room = roomReadyToEliminate(2);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+        target.loseCard(target.getHiddenCards().getFirst());
+        resolver.resolve(room, actor, ActionType.ELIMINAR, target);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(GameState.GAME_OVER, room.getState());
+        assertSame(actor, room.getWinner().get());
+    }
+
+    @Test
+    void eliminar_contestadoPorQuemNaoEOAlvo_lancaExcecao() {
+        // Given
+        Room room = roomReadyToEliminate(3);
+        Player actor = room.getCurrentPlayer();
+        List<Player> others = room.getPlayers().stream().filter(player -> player != actor).toList();
+        resolver.resolve(room, actor, ActionType.ELIMINAR, others.get(0));
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.challenge(room, others.get(1)));
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+    }
+
+    @Test
+    void eliminar_contestadoPeloAlvoComAtorTendoSicario_alvoPerdeAsDuasCartas() {
+        // Given
+        Room room = roomReadyToEliminate(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.ELIMINAR, target);
+        resolver.challenge(room, target);
+        assertSame(target, room.getCardLoss().get().loser());
+        assertEquals(CardLoss.Outcome.APPLY_ACTION, room.getCardLoss().get().outcome());
+
+        // When: o alvo escolhe a carta da contestacao, e o efeito tira a outra
+        resolver.chooseCardToLose(room, target, target.getHiddenCards().get(0));
+
+        // Then
+        assertFalse(target.isAlive());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertTrue(room.getCardLoss().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void eliminar_contestadoPeloAlvoDeCartaUnicaComAtorTendoSicario_encerraSemTravarASala() {
+        // Given
+        Room room = roomReadyToEliminate(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+        target.loseCard(target.getHiddenCards().getFirst());
+        resolver.resolve(room, actor, ActionType.ELIMINAR, target);
+
+        // When: o alvo erra a contestacao e perde a ultima carta antes do efeito
+        resolver.challenge(room, target);
+
+        // Then
+        assertFalse(target.isAlive());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertTrue(room.getCardLoss().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void eliminar_contestadoPeloAlvoComAtorBlefando_atorPerdeECustoEDevolvido() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.HACKER, CardType.HACKER);
+        actor.addCredits(ELIMINAR_COST);
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.ELIMINAR, target);
+
+        // When
+        resolver.challenge(room, target);
+        resolver.chooseCardToLose(room, actor, actor.getHiddenCards().get(0));
+
+        // Then
+        assertEquals(2 + ELIMINAR_COST, actor.getCredits());
+        assertEquals(1, actor.getHiddenCards().size());
+        assertEquals(2, target.getHiddenCards().size());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
     // ---------- auxiliares ----------
 
     private Room startedRoom(int playerCount) {
@@ -1338,9 +1534,23 @@ public class ActionResolverTest {
                 .orElseThrow();
     }
 
+    /**
+     * Confere que a vez passou exatamente para o proximo jogador vivo depois de {@code player},
+     * na ordem da sala. Um avanco de turno duplicado faz este assert falhar.
+     */
     private void assertNotCurrent(Room room, Player player) {
-        assertTrue(room.getCurrentPlayer() != player,
-                "A vez deveria ter passado para outro jogador");
+        List<Player> order = room.getPlayers();
+        int index = order.indexOf(player);
+        Player expected = null;
+        for (int step = 1; step <= order.size(); step++) {
+            Player candidate = order.get((index + step) % order.size());
+            if (candidate.isAlive()) {
+                expected = candidate;
+                break;
+            }
+        }
+        assertSame(expected, room.getCurrentPlayer(),
+                "A vez deveria ter passado para o proximo jogador vivo");
     }
 
     private void eliminate(Player player) {

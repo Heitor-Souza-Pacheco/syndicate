@@ -50,6 +50,15 @@ public enum ActionType {
         return claimsCard();
     }
 
+    public boolean isBlockable() {
+        for (CardType card : CardType.values()) {
+            if (card.canBlock(this)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public CardType requiredCard() {
         if (!claimsCard()) {
             throw new IllegalStateException("A acao " + this + " nao reivindica nenhuma carta");

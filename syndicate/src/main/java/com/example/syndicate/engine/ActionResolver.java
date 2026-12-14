@@ -48,6 +48,8 @@ public class ActionResolver {
 
             case TAXAR -> openChallengeWindow(room, actor, action, target);
 
+            case ELIMINAR -> openChallengeWindow(room, actor, action, target);
+
 
             default -> throw new UnsupportedOperationException("Acao ainda nao suportada pelo resolver: " + action);
         }
@@ -95,20 +97,43 @@ public class ActionResolver {
     }
 
     public void closeWindow(Room room) {
-        if (room.getState() != GameState.CHALLENGE_WINDOW && room.getState() != GameState.BLOCK_WINDOW) {
-            throw new IllegalStateException("O estado do jogo nao esta aberto a contestacoes");
+        if (room.getState() == GameState.BLOCK_WINDOW) {
+            closeBlockWindow(room);
+        } else {
+            closeChallengeWindow(room);
+        }
+    }
+
+    public void closeChallengeWindow(Room room){
+
+        if(room.getState() != GameState.CHALLENGE_WINDOW){
+            throw new IllegalStateException("O jogo nao esta na janela de contestacao");
         }
 
         PendingAction pending = room.getPendingAction()
                 .orElseThrow(() -> new IllegalStateException("Nao existe nenhuma acao pendente no momento"));
 
-        // Com um bloqueio ativo e sem contestacao, o bloqueio vale e a acao e cancelada.
-        if (room.getBlock().isEmpty()) {
-            applyEffect(room, pending);
+        if (room.getBlock().isPresent()) {
+            endAction(room);              // o bloqueio vale
+        } else {
+            applyEffect(room, pending);   // o efeito encerra a acao
         }
-        room.clearPendingAction();
-        room.clearBlock();
-        room.advanceTurn();
+    }
+
+    public void closeBlockWindow(Room room){
+
+        if (room.getState() != GameState.BLOCK_WINDOW) {
+            throw new IllegalStateException("O jogo nao esta na janela de bloqueio");
+        }
+
+        PendingAction pending = room.getPendingAction()
+                .orElseThrow(() -> new IllegalStateException("Nao existe nenhuma acao pendente no momento"));
+
+        if (room.getBlock().isPresent()) {
+            endAction(room);              // o bloqueio vale
+        } else {
+            applyEffect(room, pending);   // o efeito encerra a acao
+        }
     }
 
     public void challenge(Room room, Player challenger) {
@@ -245,16 +270,29 @@ public class ActionResolver {
         PendingAction pending = room.getPendingAction().orElse(null);
         if (outcome == CardLoss.Outcome.APPLY_ACTION) {
             applyEffect(room, pending);
+        } else {
+            endAction(room);
         }
-        room.clearPendingAction();
-        room.clearBlock();
-        room.advanceTurn();
+
     }
 
     private void applyEffect(Room room, PendingAction pending) {
         switch (pending.action()) {
-            case TAXAR -> pending.actor().addCredits(TAXAR_GAIN);
-            case AJUDA_EXTERNA -> pending.actor().addCredits(AJUDA_EXTERNA_GAIN);
+            case TAXAR -> {
+                pending.actor().addCredits(TAXAR_GAIN);
+                endAction(room);
+            }
+            case AJUDA_EXTERNA -> {
+                pending.actor().addCredits(AJUDA_EXTERNA_GAIN);
+                endAction(room);
+            }
+            case ELIMINAR -> {
+                if(!pending.target().isAlive()){
+                    endAction(room);
+                    return;
+                }
+                startCardLoss(room, pending.target(), CardLoss.Outcome.END_TURN);
+            }
             default -> throw new UnsupportedOperationException("Efeito ainda nao suportado: " + pending.action());
         }
     }
@@ -278,6 +316,12 @@ public class ActionResolver {
         actor.removeCredits(rules.costOf(action));
         room.setPendingAction(pending);
         room.changeState(GameState.BLOCK_WINDOW);
+    }
+
+    private void endAction(Room room){
+        room.clearPendingAction();
+        room.clearBlock();
+        room.advanceTurn();
     }
 }
 
