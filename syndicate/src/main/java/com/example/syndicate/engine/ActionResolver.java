@@ -114,9 +114,9 @@ public class ActionResolver {
                 .orElseThrow(() -> new IllegalStateException("Nao existe nenhuma acao pendente no momento"));
 
         if (room.getBlock().isPresent()) {
-            endAction(room);              // o bloqueio vale
+            endAction(room);                 // ninguém contestou o bloqueio, ele vale
         } else {
-            applyEffect(room, pending);   // o efeito encerra a acao
+            proceedAfterChallenge(room, pending);
         }
     }
 
@@ -129,11 +129,7 @@ public class ActionResolver {
         PendingAction pending = room.getPendingAction()
                 .orElseThrow(() -> new IllegalStateException("Nao existe nenhuma acao pendente no momento"));
 
-        if (room.getBlock().isPresent()) {
-            endAction(room);              // o bloqueio vale
-        } else {
-            applyEffect(room, pending);   // o efeito encerra a acao
-        }
+        applyEffect(room, pending);
     }
 
     public void challenge(Room room, Player challenger) {
@@ -268,10 +264,10 @@ public class ActionResolver {
 
     private void finishCardLoss(Room room, CardLoss.Outcome outcome) {
         PendingAction pending = room.getPendingAction().orElse(null);
-        if (outcome == CardLoss.Outcome.APPLY_ACTION) {
-            applyEffect(room, pending);
-        } else {
-            endAction(room);
+        switch(outcome){
+            case END_TURN -> endAction(room);
+            case APPLY_ACTION -> applyEffect(room, pending);
+            case PROCEED_TO_BLOCK -> proceedAfterChallenge(room, pending);
         }
 
     }
@@ -300,7 +296,7 @@ public class ActionResolver {
     private void resolveFailedChallenge(Room room, PendingAction pending, Player challenger, Card claimed) {
         room.getDeck().returnCards(List.of(claimed));
         pending.actor().replaceCard(claimed, room.getDeck().draw());
-        startCardLoss(room, challenger, CardLoss.Outcome.APPLY_ACTION);
+        startCardLoss(room, challenger, CardLoss.Outcome.PROCEED_TO_BLOCK);
     }
 
     private void resolveSuccessfulChallenge(Room room, PendingAction pending) {
@@ -322,6 +318,19 @@ public class ActionResolver {
         room.clearPendingAction();
         room.clearBlock();
         room.advanceTurn();
+    }
+
+    private void proceedAfterChallenge(Room room, PendingAction pending) {
+        if (pending.action().isBlockable() && canStillBeBlocked(pending)) {
+            room.changeState(GameState.BLOCK_WINDOW);
+        } else {
+            applyEffect(room, pending);
+        }
+    }
+
+    private boolean canStillBeBlocked(PendingAction pending) {
+        // ação com alvo: só o alvo bloqueia, e ele precisa estar vivo
+        return !pending.action().requiresTarget() || pending.target().isAlive();
     }
 }
 

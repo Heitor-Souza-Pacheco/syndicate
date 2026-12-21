@@ -677,7 +677,7 @@ public class ActionResolverTest {
         // Then
         assertEquals(GameState.CARD_SELECTION, room.getState());
         assertSame(challenger, room.getCardLoss().get().loser());
-        assertEquals(CardLoss.Outcome.APPLY_ACTION, room.getCardLoss().get().outcome());
+        assertEquals(CardLoss.Outcome.PROCEED_TO_BLOCK, room.getCardLoss().get().outcome());
         assertEquals(2, actor.getHiddenCards().size());
         assertEquals(2, actor.getCredits());
     }
@@ -1349,6 +1349,39 @@ public class ActionResolverTest {
     }
 
     @Test
+    void eliminar_semContestacao_abreAJanelaDeBloqueioSemAplicarOEfeito() {
+        // Given
+        Room room = roomReadyToEliminate(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.ELIMINAR, target);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(GameState.BLOCK_WINDOW, room.getState());
+        assertTrue(room.getPendingAction().isPresent());
+        assertTrue(room.getCardLoss().isEmpty());
+        assertEquals(2, target.getHiddenCards().size());
+    }
+
+    @Test
+    void taxar_semContestacao_naoAbreJanelaDeBloqueioPoisNaoEBloqueavel() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(GameState.TURN_START, room.getState());
+        assertEquals(5, actor.getCredits());
+    }
+
+    @Test
     void eliminar_semCreditos_lancaExcecaoSemAbrirAJanela() {
         // Given
         Room room = startedRoom(3);
@@ -1376,14 +1409,15 @@ public class ActionResolverTest {
     }
 
     @Test
-    void eliminar_semContestacao_alvoEscolheACartaEAVezPassaUmaVez() {
+    void eliminar_semContestacaoNemBloqueio_alvoEscolheACartaEAVezPassaUmaVez() {
         // Given
         Room room = roomReadyToEliminate(3);
         Player actor = room.getCurrentPlayer();
         Player target = otherThan(room, actor);
         resolver.resolve(room, actor, ActionType.ELIMINAR, target);
 
-        // When
+        // When: ninguem contesta e ninguem bloqueia
+        resolver.closeWindow(room);
         resolver.closeWindow(room);
 
         // Then
@@ -1403,7 +1437,7 @@ public class ActionResolverTest {
     }
 
     @Test
-    void eliminar_semContestacaoComAlvoDeCartaUnica_eliminaOAlvoEAVezPassaUmaVez() {
+    void eliminar_semContestacaoNemBloqueioComAlvoDeCartaUnica_eliminaOAlvoEAVezPassaUmaVez() {
         // Given
         Room room = roomReadyToEliminate(3);
         Player actor = room.getCurrentPlayer();
@@ -1412,6 +1446,7 @@ public class ActionResolverTest {
         resolver.resolve(room, actor, ActionType.ELIMINAR, target);
 
         // When
+        resolver.closeWindow(room);
         resolver.closeWindow(room);
 
         // Then
@@ -1433,6 +1468,7 @@ public class ActionResolverTest {
 
         // When
         resolver.closeWindow(room);
+        resolver.closeWindow(room);
 
         // Then
         assertEquals(GameState.GAME_OVER, room.getState());
@@ -1453,7 +1489,7 @@ public class ActionResolverTest {
     }
 
     @Test
-    void eliminar_contestadoPeloAlvoComAtorTendoSicario_alvoPerdeAsDuasCartas() {
+    void eliminar_contestadoPeloAlvoComAtorTendoSicario_alvoAindaPodeBloquearDepois() {
         // Given
         Room room = roomReadyToEliminate(3);
         Player actor = room.getCurrentPlayer();
@@ -1461,10 +1497,30 @@ public class ActionResolverTest {
         resolver.resolve(room, actor, ActionType.ELIMINAR, target);
         resolver.challenge(room, target);
         assertSame(target, room.getCardLoss().get().loser());
-        assertEquals(CardLoss.Outcome.APPLY_ACTION, room.getCardLoss().get().outcome());
+        assertEquals(CardLoss.Outcome.PROCEED_TO_BLOCK, room.getCardLoss().get().outcome());
 
-        // When: o alvo escolhe a carta da contestacao, e o efeito tira a outra
+        // When: o alvo escolhe a carta perdida na contestacao
         resolver.chooseCardToLose(room, target, target.getHiddenCards().get(0));
+
+        // Then: a acao ainda nao foi aplicada, o alvo pode bloquear
+        assertEquals(GameState.BLOCK_WINDOW, room.getState());
+        assertEquals(1, target.getHiddenCards().size());
+        assertTrue(room.getPendingAction().isPresent());
+        assertTrue(room.getCardLoss().isEmpty());
+    }
+
+    @Test
+    void eliminar_contestacaoFalhaENinguemBloqueia_alvoPerdeAsDuasCartas() {
+        // Given
+        Room room = roomReadyToEliminate(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.ELIMINAR, target);
+        resolver.challenge(room, target);
+        resolver.chooseCardToLose(room, target, target.getHiddenCards().get(0));
+
+        // When: a janela de bloqueio fecha e o efeito tira a ultima carta
+        resolver.closeWindow(room);
 
         // Then
         assertFalse(target.isAlive());
@@ -1483,10 +1539,10 @@ public class ActionResolverTest {
         target.loseCard(target.getHiddenCards().getFirst());
         resolver.resolve(room, actor, ActionType.ELIMINAR, target);
 
-        // When: o alvo erra a contestacao e perde a ultima carta antes do efeito
+        // When: o alvo erra a contestacao e perde a ultima carta
         resolver.challenge(room, target);
 
-        // Then
+        // Then: o alvo ja morreu, entao a acao nao abre bloqueio nem trava a sala
         assertFalse(target.isAlive());
         assertTrue(room.getPendingAction().isEmpty());
         assertTrue(room.getCardLoss().isEmpty());
@@ -1514,6 +1570,175 @@ public class ActionResolverTest {
         assertEquals(2, target.getHiddenCards().size());
         assertEquals(GameState.TURN_START, room.getState());
         assertNotCurrent(room, actor);
+    }
+
+    // ---------- eliminar bloqueado pela guardia ----------
+
+    /** ELIMINAR do jogador da vez, ja na janela de bloqueio (ninguem contestou). */
+    private Room roomEliminarInBlockWindow(int playerCount, CardType targetHand) {
+        Room room = roomReadyToEliminate(playerCount);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+        giveHand(target, targetHand, targetHand);
+        resolver.resolve(room, actor, ActionType.ELIMINAR, target);
+        resolver.closeWindow(room);
+        return room;
+    }
+
+    @Test
+    void eliminar_alvoBloqueiaComGuardia_abreAContestacaoDoBloqueio() {
+        // Given
+        Room room = roomEliminarInBlockWindow(3, CardType.GUARDIA);
+        Player target = room.getPendingAction().get().target();
+
+        // When
+        resolver.block(room, target, CardType.GUARDIA);
+
+        // Then
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertSame(target, room.getBlock().get().blocker());
+        assertEquals(2, target.getHiddenCards().size());
+    }
+
+    @Test
+    void eliminar_bloqueioSemContestacao_cancelaAAcaoEOCustoNaoVolta() {
+        // Given
+        Room room = roomEliminarInBlockWindow(3, CardType.GUARDIA);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        resolver.block(room, target, CardType.GUARDIA);
+
+        // When: ninguem contesta o bloqueio
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(2, actor.getCredits());
+        assertEquals(2, target.getHiddenCards().size());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertTrue(room.getBlock().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void eliminar_soOAlvoPodeBloquear() {
+        // Given
+        Room room = roomReadyToEliminate(3);
+        Player actor = room.getCurrentPlayer();
+        List<Player> others = room.getPlayers().stream().filter(player -> player != actor).toList();
+        resolver.resolve(room, actor, ActionType.ELIMINAR, others.get(0));
+        resolver.closeWindow(room);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.block(room, others.get(1), CardType.GUARDIA));
+        assertEquals(GameState.BLOCK_WINDOW, room.getState());
+    }
+
+    @Test
+    void eliminar_bloqueioComCartaQueNaoBloqueia_lancaExcecao() {
+        // Given
+        Room room = roomEliminarInBlockWindow(3, CardType.GUARDIA);
+        Player target = room.getPendingAction().get().target();
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.block(room, target, CardType.MAGNATA));
+        assertEquals(GameState.BLOCK_WINDOW, room.getState());
+    }
+
+    @Test
+    void eliminar_bloqueioVerdadeiroContestadoPeloAtor_atorPerdeEAcaoCancelada() {
+        // Given
+        Room room = roomEliminarInBlockWindow(3, CardType.GUARDIA);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        resolver.block(room, target, CardType.GUARDIA);
+
+        // When
+        resolver.challenge(room, actor);
+        resolver.chooseCardToLose(room, actor, actor.getHiddenCards().get(0));
+
+        // Then
+        assertEquals(1, actor.getHiddenCards().size());
+        assertEquals(2, target.getHiddenCards().size());
+        assertTrue(room.getBlock().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void eliminar_bloqueioBlefadoContestadoPeloAtor_bloqueadorPerdeEAAcaoSegue() {
+        // Given
+        Room room = roomEliminarInBlockWindow(3, CardType.HACKER);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        resolver.block(room, target, CardType.GUARDIA);
+
+        // When: o alvo blefou, perde uma carta, e o efeito tira a outra
+        resolver.challenge(room, actor);
+        resolver.chooseCardToLose(room, target, target.getHiddenCards().get(0));
+
+        // Then
+        assertFalse(target.isAlive());
+        assertTrue(room.getBlock().isEmpty());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void eliminar_apenasOAtorPodeContestarOBloqueio() {
+        // Given
+        Room room = roomEliminarInBlockWindow(4, CardType.GUARDIA);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        Player third = room.getPlayers().stream()
+                .filter(player -> player != actor && player != target)
+                .findFirst()
+                .orElseThrow();
+        resolver.block(room, target, CardType.GUARDIA);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.challenge(room, third));
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+    }
+
+    @Test
+    void eliminar_naoBloqueadoDepoisDaContestacaoFalha_aindaPodeSerBloqueado() {
+        // Given
+        Room room = roomReadyToEliminate(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+        giveHand(target, CardType.GUARDIA, CardType.HACKER);
+        resolver.resolve(room, actor, ActionType.ELIMINAR, target);
+        resolver.challenge(room, target);
+        resolver.chooseCardToLose(room, target, target.getHiddenCards().get(1));
+
+        // When: o alvo perdeu a carta na contestacao e ainda bloqueia
+        resolver.block(room, target, CardType.GUARDIA);
+
+        // Then
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertSame(target, room.getBlock().get().blocker());
+    }
+
+    @Test
+    void sobrecargaNaoBloqueavel_aposContestacaoFalha_aplicaDireto() {
+        // Given: TAXAR nao e bloqueavel, entao o fluxo nao abre BLOCK_WINDOW
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.MAGNATA, CardType.HACKER);
+        Player challenger = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.TAXAR, null);
+        resolver.challenge(room, challenger);
+
+        // When
+        resolver.chooseCardToLose(room, challenger, challenger.getHiddenCards().get(0));
+
+        // Then
+        assertEquals(GameState.TURN_START, room.getState());
+        assertEquals(5, actor.getCredits());
     }
 
     // ---------- auxiliares ----------
