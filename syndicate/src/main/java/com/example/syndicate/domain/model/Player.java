@@ -116,4 +116,11 @@ public class Player {
         hiddenCards.add(fresh);
     }
 
+    public void giveBack(Card card){
+        if(getHiddenCards().size() <= 1){
+            throw new IllegalStateException("O jogador nao pode devolver a ultima carta");
+        }
+        removeHidden(card);
+    }
+
 }

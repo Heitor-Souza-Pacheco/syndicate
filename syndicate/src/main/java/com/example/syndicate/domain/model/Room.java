@@ -31,6 +31,7 @@ public class Room {
     private PendingAction pendingAction;
     private CardLoss cardLoss;
     private PrivateReveal privateReveal;
+    private CardExchange cardExchange;
 
     public Room(String id){
         this.id = id;
@@ -225,5 +226,27 @@ public class Room {
 
     public void clearPrivateReveal() {
         this.privateReveal = null;
+    }
+
+    public Optional<CardExchange> getCardExchange(){
+        return Optional.ofNullable(cardExchange);
+    }
+
+    public void setCardExchange(CardExchange exchange){
+
+        if(exchange == null){
+            throw new IllegalStateException("O troca nao pode ser nula");
+        }
+        if(state == GameState.WAITING_FOR_PLAYERS || state == GameState.GAME_OVER){
+            throw new IllegalStateException("A fase do jogo nao permite a acao");
+        }
+        if(getCardExchange().isPresent()){
+            throw new IllegalStateException("Ja existe uma troca pendente");
+        }
+        this.cardExchange = exchange;
+    }
+
+    public void clearCardExchange(){
+        this.cardExchange = null;
     }
 }

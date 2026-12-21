@@ -6,5 +6,6 @@ public enum GameState {
     CHALLENGE_WINDOW,
     BLOCK_WINDOW,
     CARD_SELECTION,
+    CARD_EXCHANGE,
     GAME_OVER
 }
