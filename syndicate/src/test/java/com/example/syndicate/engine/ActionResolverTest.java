@@ -2650,6 +2650,388 @@ public class ActionResolverTest {
         assertEquals(GameState.TURN_START, room.getState());
     }
 
+    // ---------- ataque orbital (sobrecarga do sicario) ----------
+
+    private static final int ATAQUE_ORBITAL_COST = 6;
+
+    /** Sala em que o jogador da vez tem SICARIO e creditos para o ataque orbital. */
+    private Room roomReadyForOrbitalStrike(int playerCount) {
+        Room room = startedRoom(playerCount);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.SICARIO, CardType.HACKER);
+        actor.addCredits(ATAQUE_ORBITAL_COST);
+        return room;
+    }
+
+    @Test
+    void ataqueOrbital_abreAJanelaDeContestacaoECobraSeis() {
+        // Given
+        Room room = roomReadyForOrbitalStrike(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+
+        // When
+        resolver.resolve(room, actor, ActionType.ATAQUE_ORBITAL, target);
+
+        // Then
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertEquals(2, actor.getCredits());
+        assertEquals(2, target.getHiddenCards().size());
+    }
+
+    @Test
+    void ataqueOrbital_semCreditosSuficientes_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(ATAQUE_ORBITAL_COST - 3);
+        Player target = otherThan(room, actor);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.ATAQUE_ORBITAL, target));
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void ataqueOrbital_semAlvo_lancaExcecaoSemCobrar() {
+        // Given
+        Room room = roomReadyForOrbitalStrike(3);
+        Player actor = room.getCurrentPlayer();
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.ATAQUE_ORBITAL, null));
+        assertEquals(2 + ATAQUE_ORBITAL_COST, actor.getCredits());
+    }
+
+    @Test
+    void ataqueOrbital_semContestacao_naoAbreJanelaDeBloqueioEAlvoEscolheACarta() {
+        // Given
+        Room room = roomReadyForOrbitalStrike(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.ATAQUE_ORBITAL, target);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then: vai direto para a perda de carta, sem janela de bloqueio
+        assertEquals(GameState.CARD_SELECTION, room.getState());
+        assertSame(target, room.getCardLoss().get().loser());
+        assertEquals(CardLoss.Outcome.END_TURN, room.getCardLoss().get().outcome());
+    }
+
+    @Test
+    void ataqueOrbital_alvoEscolheACartaEAVezPassaUmaVez() {
+        // Given
+        Room room = roomReadyForOrbitalStrike(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.ATAQUE_ORBITAL, target);
+        resolver.closeWindow(room);
+
+        // When
+        resolver.chooseCardToLose(room, target, target.getHiddenCards().get(0));
+
+        // Then
+        assertEquals(1, target.getHiddenCards().size());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void ataqueOrbital_guardiaNaoConsegueBloquear() {
+        // Given
+        Room room = roomReadyForOrbitalStrike(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+        giveHand(target, CardType.GUARDIA, CardType.GUARDIA);
+        resolver.resolve(room, actor, ActionType.ATAQUE_ORBITAL, target);
+        resolver.closeWindow(room);
+
+        // When / Then: a janela de bloqueio nunca abre, entao nao ha o que bloquear
+        assertEquals(GameState.CARD_SELECTION, room.getState());
+        assertThrows(IllegalStateException.class,
+                () -> resolver.block(room, target, CardType.GUARDIA));
+    }
+
+    @Test
+    void ataqueOrbital_comAlvoDeCartaUnica_eliminaOAlvoDireto() {
+        // Given
+        Room room = roomReadyForOrbitalStrike(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+        target.loseCard(target.getHiddenCards().getFirst());
+        resolver.resolve(room, actor, ActionType.ATAQUE_ORBITAL, target);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertFalse(target.isAlive());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void ataqueOrbital_queDerrubaOUltimoOponente_encerraOJogo() {
+        // Given
+        Room room = roomReadyForOrbitalStrike(2);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+        target.loseCard(target.getHiddenCards().getFirst());
+        resolver.resolve(room, actor, ActionType.ATAQUE_ORBITAL, target);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(GameState.GAME_OVER, room.getState());
+        assertSame(actor, room.getWinner().get());
+    }
+
+    @Test
+    void ataqueOrbital_contestadoPorQuemNaoEOAlvo_lancaExcecao() {
+        // Given
+        Room room = roomReadyForOrbitalStrike(3);
+        Player actor = room.getCurrentPlayer();
+        List<Player> others = room.getPlayers().stream().filter(player -> player != actor).toList();
+        resolver.resolve(room, actor, ActionType.ATAQUE_ORBITAL, others.get(0));
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.challenge(room, others.get(1)));
+    }
+
+    @Test
+    void ataqueOrbital_atorBlefaEAlvoContesta_atorPerdeAsDuasCoisasECustoNaoVolta() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.HACKER, CardType.HACKER);
+        actor.addCredits(ATAQUE_ORBITAL_COST);
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.ATAQUE_ORBITAL, target);
+
+        // When
+        resolver.challenge(room, target);
+        resolver.chooseCardToLose(room, actor, actor.getHiddenCards().get(0));
+
+        // Then: sobrecarga pega no blefe perde os 6 creditos pagos e uma carta
+        assertEquals(2, actor.getCredits());
+        assertEquals(1, actor.getHiddenCards().size());
+        assertEquals(2, target.getHiddenCards().size());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void ataqueOrbital_alvoContestaEErra_perdeUmaCartaNaContestacaoEOutraNoAtaque() {
+        // Given
+        Room room = roomReadyForOrbitalStrike(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.ATAQUE_ORBITAL, target);
+
+        // When
+        resolver.challenge(room, target);
+        resolver.chooseCardToLose(room, target, target.getHiddenCards().get(0));
+
+        // Then: sem janela de bloqueio, o efeito aplica logo e o alvo morre
+        assertFalse(target.isAlive());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    // ---------- drenagem total (sobrecarga do mercenario) ----------
+
+    private static final int DRENAGEM_TOTAL_COST = 2;
+
+    /** Sala em que o jogador da vez tem MERCENARIO e declara DRENAGEM_TOTAL contra um alvo com os creditos informados. */
+    private Room roomWithDrenagemDeclared(int playerCount, int targetCredits) {
+        Room room = startedRoom(playerCount);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.MERCENARIO, CardType.HACKER);
+        actor.addCredits(DRENAGEM_TOTAL_COST);
+        Player target = otherThan(room, actor);
+        target.removeCredits(target.getCredits());
+        target.addCredits(targetCredits);
+        resolver.resolve(room, actor, ActionType.DRENAGEM_TOTAL, target);
+        return room;
+    }
+
+    /** Declara, fecha a contestacao e devolve o saldo final do alvo e do ator. */
+    private int[] drainAndGetBalances(int targetCredits) {
+        Room room = roomWithDrenagemDeclared(3, targetCredits);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        resolver.closeWindow(room);
+        return new int[]{actor.getCredits(), target.getCredits()};
+    }
+
+    @Test
+    void drenagemTotal_abreAJanelaDeContestacaoECobraDoisSemMoverCreditos() {
+        // Given / When
+        Room room = roomWithDrenagemDeclared(3, 6);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+
+        // Then
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertEquals(2, actor.getCredits());
+        assertEquals(6, target.getCredits());
+    }
+
+    @Test
+    void drenagemTotal_semAlvo_lancaExcecaoSemCobrar() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(DRENAGEM_TOTAL_COST);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.DRENAGEM_TOTAL, null));
+        assertEquals(2 + DRENAGEM_TOTAL_COST, actor.getCredits());
+    }
+
+    @Test
+    void drenagemTotal_roubaAMetadeDoSaldoDoAlvo() {
+        // Given / When: ator 2 - 0 (custo ja pago na sala acima) e alvo com 6
+        int[] balances = drainAndGetBalances(6);
+
+        // Then: ator 2 + 3, alvo 6 - 3
+        assertEquals(2 + 3, balances[0]);
+        assertEquals(3, balances[1]);
+    }
+
+    @Test
+    void drenagemTotal_arredondaParaBaixoComSaldoImpar() {
+        // Given / When
+        int[] balances = drainAndGetBalances(5);
+
+        // Then: metade de 5 arredondada para baixo e 2
+        assertEquals(2 + 2, balances[0]);
+        assertEquals(3, balances[1]);
+    }
+
+    @Test
+    void drenagemTotal_comAlvoDeUmCredito_naoRouba() {
+        // Given / When
+        int[] balances = drainAndGetBalances(1);
+
+        // Then: metade de 1 arredondada para baixo e 0
+        assertEquals(2, balances[0]);
+        assertEquals(1, balances[1]);
+    }
+
+    @Test
+    void drenagemTotal_comAlvoSemCreditos_naoRoubaENaoTravaASala() {
+        // Given
+        Room room = roomWithDrenagemDeclared(3, 0);
+        Player actor = room.getPendingAction().get().actor();
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(2, actor.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void drenagemTotal_semContestacao_naoAbreBloqueioNemMesmoParaCartasQueBloqueiamExtorquir() {
+        // Given
+        Room room = roomWithDrenagemDeclared(3, 6);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        giveHand(target, CardType.AGENTE_DUPLO, CardType.MERCENARIO);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then: sem janela de bloqueio, o efeito aplicou direto
+        assertEquals(GameState.TURN_START, room.getState());
+        assertEquals(3, target.getCredits());
+        assertThrows(IllegalStateException.class,
+                () -> resolver.block(room, target, CardType.AGENTE_DUPLO));
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void drenagemTotal_alvoContestaEErraEMorre_naoRoubaDeJogadorEliminado() {
+        // Given
+        Room room = roomWithDrenagemDeclared(3, 6);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        target.loseCard(target.getHiddenCards().getFirst());
+
+        // When
+        resolver.challenge(room, target);
+
+        // Then
+        assertFalse(target.isAlive());
+        assertEquals(6, target.getCredits());
+        assertEquals(2, actor.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void drenagemTotal_alvoContestaEErra_perdeUmaCartaEAindaESaqueado() {
+        // Given
+        Room room = roomWithDrenagemDeclared(3, 6);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+
+        // When
+        resolver.challenge(room, target);
+        resolver.chooseCardToLose(room, target, target.getHiddenCards().get(0));
+
+        // Then
+        assertEquals(1, target.getHiddenCards().size());
+        assertEquals(3, target.getCredits());
+        assertEquals(5, actor.getCredits());
+    }
+
+    @Test
+    void drenagemTotal_atorBlefaEAlvoContesta_perdeCartaECustoNaoVolta() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.HACKER, CardType.HACKER);
+        actor.addCredits(DRENAGEM_TOTAL_COST);
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.DRENAGEM_TOTAL, target);
+
+        // When
+        resolver.challenge(room, target);
+        resolver.chooseCardToLose(room, actor, actor.getHiddenCards().get(0));
+
+        // Then: sobrecarga pega no blefe perde os 2 creditos pagos e uma carta
+        assertEquals(2, actor.getCredits());
+        assertEquals(1, actor.getHiddenCards().size());
+        assertEquals(2, target.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void drenagemTotal_contestadaPorQuemNaoEOAlvo_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.MERCENARIO, CardType.HACKER);
+        actor.addCredits(DRENAGEM_TOTAL_COST);
+        List<Player> others = room.getPlayers().stream().filter(player -> player != actor).toList();
+        resolver.resolve(room, actor, ActionType.DRENAGEM_TOTAL, others.get(0));
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.challenge(room, others.get(1)));
+    }
+
     // ---------- auxiliares ----------
 
     private Room startedRoom(int playerCount) {

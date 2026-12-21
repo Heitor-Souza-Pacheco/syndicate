@@ -62,6 +62,10 @@ public class ActionResolver {
 
             case MONOPOLIO -> openChallengeWindow(room, actor, action, target);
 
+            case ATAQUE_ORBITAL -> openChallengeWindow(room, actor, action, target);
+
+            case DRENAGEM_TOTAL -> openChallengeWindow(room, actor, action, target);
+
             default -> throw new UnsupportedOperationException("Acao ainda nao suportada pelo resolver: " + action);
         }
     }
@@ -293,7 +297,7 @@ public class ActionResolver {
                 pending.actor().addCredits(AJUDA_EXTERNA_GAIN);
                 endAction(room);
             }
-            case ELIMINAR -> {
+            case ELIMINAR, ATAQUE_ORBITAL -> {
                 if(!pending.target().isAlive()){
                     endAction(room);
                     return;
@@ -307,6 +311,8 @@ public class ActionResolver {
             case INFILTRAR -> applyInfiltrar(room, pending);
 
             case MONOPOLIO -> applyMonopolio(room, pending);
+
+            case DRENAGEM_TOTAL -> applyDrenagemTotal(room, pending);
 
             default -> throw new UnsupportedOperationException("Efeito ainda nao suportado: " + pending.action());
         }
@@ -434,6 +440,16 @@ public class ActionResolver {
             }
         }
 
+        endAction(room);
+    }
+
+    private void applyDrenagemTotal(Room room, PendingAction pending) {
+        Player target = pending.target();
+        if (target.isAlive()) {
+            int stolen = target.getCredits() / 2;
+            target.removeCredits(stolen);
+            pending.actor().addCredits(stolen);
+        }
         endAction(room);
     }
 }
