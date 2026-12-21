@@ -53,6 +53,7 @@ public class ActionResolver {
 
             case EXTORQUIR -> openChallengeWindow(room, actor, action, target);
 
+            case ESPIONAR -> openChallengeWindow(room, actor, action, target);
 
             default -> throw new UnsupportedOperationException("Acao ainda nao suportada pelo resolver: " + action);
         }

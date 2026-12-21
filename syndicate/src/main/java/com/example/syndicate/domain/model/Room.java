@@ -30,6 +30,7 @@ public class Room {
     private Block block;
     private PendingAction pendingAction;
     private CardLoss cardLoss;
+    private PrivateReveal privateReveal;
 
     public Room(String id){
         this.id = id;
@@ -205,5 +206,24 @@ public class Room {
 
     public void clearBlock(){
         this.block = null;
+    }
+
+    public Optional<PrivateReveal> getPrivateReveal(){
+        return Optional.ofNullable(privateReveal);
+    }
+
+    public void setPrivateReveal(PrivateReveal privateReveal){
+        if(privateReveal == null){
+            throw new IllegalArgumentException("O reveal nao pode ser nulo");
+        }
+        if(state == GameState.WAITING_FOR_PLAYERS || state == GameState.GAME_OVER){
+            throw new IllegalStateException("O jogo nao comecou ou ja acabou");
+        }
+
+        this.privateReveal = privateReveal;
+    }
+
+    public void clearPrivateReveal() {
+        this.privateReveal = null;
     }
 }

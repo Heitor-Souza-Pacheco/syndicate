@@ -527,6 +527,121 @@ public class RoomTest {
                 () -> new Block(player, null));
     }
 
+    @Test
+    void getPrivateReveal_semRevelacao_devolveVazio() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+
+        // When / Then
+        assertTrue(room.getPrivateReveal().isEmpty());
+    }
+
+    @Test
+    void setPrivateReveal_comJogoEmAndamento_guardaARevelacao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        PrivateReveal reveal = new PrivateReveal(
+                room.getPlayers().get(0), room.getPlayers().get(1), new Card(CardType.HACKER));
+
+        // When
+        room.setPrivateReveal(reveal);
+
+        // Then
+        assertSame(reveal, room.getPrivateReveal().get());
+    }
+
+    @Test
+    void setPrivateReveal_comRevelacaoNula_lancaExcecao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> room.setPrivateReveal(null));
+    }
+
+    @Test
+    void setPrivateReveal_comJogoNaoIniciado_lancaExcecao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        PrivateReveal reveal = new PrivateReveal(
+                room.getPlayers().get(0), room.getPlayers().get(1), new Card(CardType.HACKER));
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setPrivateReveal(reveal));
+        assertTrue(room.getPrivateReveal().isEmpty());
+    }
+
+    @Test
+    void setPrivateReveal_comJogoEncerrado_lancaExcecao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        PrivateReveal reveal = new PrivateReveal(
+                room.getPlayers().get(0), room.getPlayers().get(1), new Card(CardType.HACKER));
+        room.changeState(GameState.GAME_OVER);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setPrivateReveal(reveal));
+    }
+
+    @Test
+    void setPrivateReveal_comOutraRevelacaoPendente_substituiAAnterior() {
+        // Given
+        Room room = roomWithPlayers(3);
+        room.startGame(MIN_PLAYERS);
+        List<Player> players = room.getPlayers();
+        PrivateReveal first = new PrivateReveal(players.get(0), players.get(1), new Card(CardType.HACKER));
+        PrivateReveal second = new PrivateReveal(players.get(0), players.get(2), new Card(CardType.MAGNATA));
+        room.setPrivateReveal(first);
+
+        // When
+        room.setPrivateReveal(second);
+
+        // Then
+        assertSame(second, room.getPrivateReveal().get());
+    }
+
+    @Test
+    void clearPrivateReveal_removeARevelacao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        room.setPrivateReveal(new PrivateReveal(
+                room.getPlayers().get(0), room.getPlayers().get(1), new Card(CardType.HACKER)));
+
+        // When
+        room.clearPrivateReveal();
+
+        // Then
+        assertTrue(room.getPrivateReveal().isEmpty());
+    }
+
+    @Test
+    void privateReveal_comCamposNulos_lancaExcecao() {
+        // Given
+        Player viewer = Player.human("p1", "Ana", 2);
+        Player owner = Player.human("p2", "Bruno", 2);
+        Card card = new Card(CardType.HACKER);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> new PrivateReveal(null, owner, card));
+        assertThrows(IllegalArgumentException.class, () -> new PrivateReveal(viewer, null, card));
+        assertThrows(IllegalArgumentException.class, () -> new PrivateReveal(viewer, owner, null));
+    }
+
+    @Test
+    void privateReveal_comObservadorIgualAoDono_lancaExcecao() {
+        // Given
+        Player player = Player.human("p1", "Ana", 2);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> new PrivateReveal(player, player, new Card(CardType.HACKER)));
+    }
+
     private PendingAction coupAgainstNextPlayer(Room room) {
         Player actor = room.getCurrentPlayer();
         Player target = room.getPlayers().stream()
