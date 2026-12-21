@@ -17,6 +17,7 @@ import com.example.syndicate.domain.enums.GameState;
 import com.example.syndicate.domain.model.Card;
 import com.example.syndicate.domain.model.CardLoss;
 import com.example.syndicate.domain.model.Player;
+import com.example.syndicate.domain.model.PrivateReveal;
 import com.example.syndicate.domain.model.Room;
 
 public class ActionResolverTest {
@@ -1958,6 +1959,222 @@ public class ActionResolverTest {
         assertEquals(4, actor.getCredits());
         assertEquals(3, target.getCredits());
         assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    // ---------- espionar ----------
+
+    /** Sala em que o jogador da vez tem HACKER e declara ESPIONAR contra outro jogador. */
+    private Room roomWithEspionarDeclared(int playerCount) {
+        Room room = startedRoom(playerCount);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.HACKER, CardType.MAGNATA);
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.ESPIONAR, target);
+        return room;
+    }
+
+    @Test
+    void espionar_abreAJanelaDeContestacaoCobraUmCreditoESemRevelar() {
+        // Given / When
+        Room room = roomWithEspionarDeclared(3);
+        Player actor = room.getPendingAction().get().actor();
+
+        // Then
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertEquals(1, actor.getCredits());
+        assertTrue(room.getPrivateReveal().isEmpty());
+    }
+
+    @Test
+    void espionar_semCreditos_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.removeCredits(actor.getCredits());
+        Player target = otherThan(room, actor);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.ESPIONAR, target));
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void espionar_semAlvo_lancaExcecaoSemCobrar() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.ESPIONAR, null));
+        assertEquals(2, actor.getCredits());
+    }
+
+    @Test
+    void espionar_semContestacaoNemBloqueio_atorVeUmaCartaDoAlvo() {
+        // Given
+        Room room = roomWithEspionarDeclared(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        List<Card> targetHand = target.getHiddenCards();
+
+        // When
+        resolver.closeWindow(room);
+        resolver.closeWindow(room);
+
+        // Then
+        PrivateReveal reveal = room.getPrivateReveal().orElseThrow();
+        assertSame(actor, reveal.viewer());
+        assertSame(target, reveal.owner());
+        assertTrue(targetHand.contains(reveal.card()));
+        assertEquals(2, target.getHiddenCards().size());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void espionar_naoAlteraAMaoDoAlvo() {
+        // Given
+        Room room = roomWithEspionarDeclared(3);
+        Player target = room.getPendingAction().get().target();
+        List<Card> before = target.getHiddenCards();
+
+        // When
+        resolver.closeWindow(room);
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(before, target.getHiddenCards());
+        assertTrue(target.getRevealedCards().isEmpty());
+    }
+
+    @Test
+    void espionar_comAlvoDeCartaUnica_veAUnicaCarta() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.HACKER, CardType.MAGNATA);
+        Player target = otherThan(room, actor);
+        giveHand(target, CardType.SICARIO, CardType.SICARIO);
+        target.loseCard(target.getHiddenCards().getFirst());
+        resolver.resolve(room, actor, ActionType.ESPIONAR, target);
+
+        // When
+        resolver.closeWindow(room);
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(new Card(CardType.SICARIO), room.getPrivateReveal().get().card());
+    }
+
+    @Test
+    void espionar_bloqueadoPeloAlvoComHacker_naoRevelaNada() {
+        // Given
+        Room room = roomWithEspionarDeclared(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        resolver.closeWindow(room);
+
+        // When
+        resolver.block(room, target, CardType.HACKER);
+        resolver.closeWindow(room);
+
+        // Then
+        assertTrue(room.getPrivateReveal().isEmpty());
+        assertEquals(1, actor.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void espionar_bloqueioComCartaQueNaoBloqueia_lancaExcecao() {
+        // Given
+        Room room = roomWithEspionarDeclared(3);
+        Player target = room.getPendingAction().get().target();
+        resolver.closeWindow(room);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.block(room, target, CardType.GUARDIA));
+        assertTrue(room.getPrivateReveal().isEmpty());
+    }
+
+    @Test
+    void espionar_soOAlvoPodeBloquear() {
+        // Given
+        Room room = roomWithEspionarDeclared(4);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        Player third = room.getPlayers().stream()
+                .filter(player -> player != actor && player != target)
+                .findFirst()
+                .orElseThrow();
+        resolver.closeWindow(room);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.block(room, third, CardType.HACKER));
+    }
+
+    @Test
+    void espionar_atorBlefaEAlvoContesta_atorPerdeCustoVoltaENaoRevelaNada() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.MAGNATA, CardType.MAGNATA);
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.ESPIONAR, target);
+
+        // When
+        resolver.challenge(room, target);
+        resolver.chooseCardToLose(room, actor, actor.getHiddenCards().get(0));
+
+        // Then
+        assertTrue(room.getPrivateReveal().isEmpty());
+        assertEquals(2, actor.getCredits());
+        assertEquals(1, actor.getHiddenCards().size());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void espionar_alvoContestaEErraEMorre_naoRevelaCartaDeJogadorEliminado() {
+        // Given
+        Room room = roomWithEspionarDeclared(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        target.loseCard(target.getHiddenCards().getFirst());
+
+        // When
+        resolver.challenge(room, target);
+
+        // Then
+        assertFalse(target.isAlive());
+        assertTrue(room.getPrivateReveal().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void espionar_bloqueioBlefadoContestadoPeloAtor_aAcaoSegueERevela() {
+        // Given
+        Room room = roomWithEspionarDeclared(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        giveHand(target, CardType.MAGNATA, CardType.MAGNATA);
+        resolver.closeWindow(room);
+        resolver.block(room, target, CardType.HACKER);
+
+        // When: o alvo blefou, perde uma carta e a espionagem acontece sobre a restante
+        resolver.challenge(room, actor);
+        resolver.chooseCardToLose(room, target, target.getHiddenCards().get(0));
+
+        // Then
+        PrivateReveal reveal = room.getPrivateReveal().orElseThrow();
+        assertSame(actor, reveal.viewer());
+        assertSame(target, reveal.owner());
+        assertEquals(new Card(CardType.MAGNATA), reveal.card());
+        assertEquals(1, target.getHiddenCards().size());
     }
 
     // ---------- auxiliares ----------

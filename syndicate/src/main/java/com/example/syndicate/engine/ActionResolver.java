@@ -6,6 +6,7 @@ import com.example.syndicate.domain.enums.GameState;
 import com.example.syndicate.domain.model.*;
 
 import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
 
 public class ActionResolver {
 
@@ -294,6 +295,7 @@ public class ActionResolver {
                 startCardLoss(room, pending.target(), CardLoss.Outcome.END_TURN);
             }
             case EXTORQUIR -> applyExtorquir(room, pending);
+            case ESPIONAR -> applyEspionar(room, pending);
 
             default -> throw new UnsupportedOperationException("Efeito ainda nao suportado: " + pending.action());
         }
@@ -345,6 +347,16 @@ public class ActionResolver {
             int stolen = Math.min(EXTORQUIR_AMOUNT, target.getCredits());
             target.removeCredits(stolen);
             pending.actor().addCredits(stolen);
+        }
+        endAction(room);
+    }
+
+    private void applyEspionar(Room room, PendingAction pending) {
+        Player target = pending.target();
+        if (target.isAlive()) {
+            List<Card> hidden = target.getHiddenCards();
+            Card seen = hidden.get(ThreadLocalRandom.current().nextInt(hidden.size()));
+            room.setPrivateReveal(new PrivateReveal(pending.actor(), target, seen));
         }
         endAction(room);
     }
