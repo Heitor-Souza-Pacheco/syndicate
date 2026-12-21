@@ -102,11 +102,12 @@ public class ActionResolverTest {
         // Given
         Room room = startedRoom(2);
         Player actor = room.getCurrentPlayer();
-        actor.addCredits(ActionType.MONOPOLIO.getCost());
+        actor.addCredits(ActionType.SABOTAGEM_DE_DADOS.getCost());
+        Player target = otherThan(room, actor);
 
         // When / Then
         assertThrows(UnsupportedOperationException.class,
-                () -> resolver.resolve(room, actor, ActionType.MONOPOLIO, null));
+                () -> resolver.resolve(room, actor, ActionType.SABOTAGEM_DE_DADOS, target));
     }
 
     // ---------- renda e ajuda externa ----------
@@ -2441,6 +2442,212 @@ public class ActionResolverTest {
         // When / Then
         assertThrows(IllegalStateException.class,
                 () -> resolver.block(room, blocker, CardType.MAGNATA));
+    }
+
+    // ---------- monopolio (sobrecarga do magnata) ----------
+
+    private static final int MONOPOLIO_COST = 2;
+
+    /** Sala em que o jogador da vez tem MAGNATA e declara MONOPOLIO. Todos comecam com 2 creditos. */
+    private Room roomWithMonopolioDeclared(int playerCount) {
+        Room room = startedRoom(playerCount);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.MAGNATA, CardType.HACKER);
+        resolver.resolve(room, actor, ActionType.MONOPOLIO, null);
+        return room;
+    }
+
+    private Player actorOf(Room room) {
+        return room.getPendingAction().orElseThrow().actor();
+    }
+
+    @Test
+    void monopolio_abreAJanelaDeContestacaoECobraODoisSemAplicarOEfeito() {
+        // Given / When
+        Room room = roomWithMonopolioDeclared(3);
+        Player actor = actorOf(room);
+
+        // Then
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertEquals(2 - MONOPOLIO_COST, actor.getCredits());
+        room.getPlayers().stream()
+                .filter(player -> player != actor)
+                .forEach(player -> assertEquals(2, player.getCredits()));
+    }
+
+    @Test
+    void monopolio_semCreditosSuficientes_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.removeCredits(actor.getCredits() - 1);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.MONOPOLIO, null));
+        assertEquals(GameState.TURN_START, room.getState());
+        assertEquals(1, actor.getCredits());
+    }
+
+    @Test
+    void monopolio_comAlvo_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player other = otherThan(room, actor);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.MONOPOLIO, other));
+    }
+
+    @Test
+    void monopolio_semContestacao_naoAbreBloqueioPoisNaoEBloqueavel() {
+        // Given
+        Room room = roomWithMonopolioDeclared(3);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(GameState.TURN_START, room.getState());
+        assertTrue(room.getPendingAction().isEmpty());
+    }
+
+    @Test
+    void monopolio_semContestacao_somaQuatroERoubaUmDeCadaOponente() {
+        // Given
+        Room room = roomWithMonopolioDeclared(4);
+        Player actor = actorOf(room);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then: 2 - 2 (custo) + 4 (banco) + 3 oponentes x 1 = 7
+        assertEquals(7, actor.getCredits());
+        room.getPlayers().stream()
+                .filter(player -> player != actor)
+                .forEach(player -> assertEquals(1, player.getCredits()));
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void monopolio_ignoraOponenteSemCreditos() {
+        // Given
+        Room room = roomWithMonopolioDeclared(3);
+        Player actor = actorOf(room);
+        List<Player> opponents = room.getPlayers().stream().filter(player -> player != actor).toList();
+        opponents.get(0).removeCredits(opponents.get(0).getCredits());
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then: 0 + 4 + 1 (so o segundo oponente tinha credito)
+        assertEquals(5, actor.getCredits());
+        assertEquals(0, opponents.get(0).getCredits());
+        assertEquals(1, opponents.get(1).getCredits());
+    }
+
+    @Test
+    void monopolio_naoRoubaDeOponenteEliminado() {
+        // Given
+        Room room = roomWithMonopolioDeclared(4);
+        Player actor = actorOf(room);
+        List<Player> opponents = room.getPlayers().stream().filter(player -> player != actor).toList();
+        Player dead = opponents.get(0);
+        eliminate(dead);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then: 0 + 4 + 2 oponentes vivos
+        assertEquals(6, actor.getCredits());
+        assertEquals(2, dead.getCredits());
+    }
+
+    @Test
+    void monopolio_permiteAtorPassarDoLimiteDeCreditos() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.MAGNATA, CardType.HACKER);
+        actor.addCredits(7);
+        resolver.resolve(room, actor, ActionType.MONOPOLIO, null);
+
+        // When: 9 - 2 = 7, depois +4 +2 = 13
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(13, actor.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void monopolio_naoPodeSerBloqueada() {
+        // Given
+        Room room = roomWithMonopolioDeclared(3);
+        Player blocker = otherThan(room, actorOf(room));
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.block(room, blocker, CardType.MAGNATA));
+    }
+
+    @Test
+    void monopolio_atorBlefaEAlguemContesta_perdeACartaEOCustoNaoVolta() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.HACKER, CardType.HACKER);
+        Player challenger = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.MONOPOLIO, null);
+
+        // When
+        resolver.challenge(room, challenger);
+        resolver.chooseCardToLose(room, actor, actor.getHiddenCards().get(0));
+
+        // Then: sobrecarga pega no blefe perde os creditos pagos
+        assertEquals(0, actor.getCredits());
+        assertEquals(1, actor.getHiddenCards().size());
+        assertEquals(2, challenger.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void monopolio_contestacaoFalha_contestadorPerdeEAAcaoAindaSegue() {
+        // Given
+        Room room = roomWithMonopolioDeclared(3);
+        Player actor = actorOf(room);
+        Player challenger = otherThan(room, actor);
+
+        // When
+        resolver.challenge(room, challenger);
+        resolver.chooseCardToLose(room, challenger, challenger.getHiddenCards().get(0));
+
+        // Then: 0 + 4 + 2 oponentes x 1 (o contestador tambem perde 1)
+        assertEquals(6, actor.getCredits());
+        assertEquals(1, challenger.getHiddenCards().size());
+        assertEquals(1, challenger.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void monopolio_contestacaoFalhaComContestadorDeCartaUnica_eliminaEAindaRouba() {
+        // Given
+        Room room = roomWithMonopolioDeclared(4);
+        Player actor = actorOf(room);
+        Player challenger = otherThan(room, actor);
+        challenger.loseCard(challenger.getHiddenCards().getFirst());
+
+        // When
+        resolver.challenge(room, challenger);
+
+        // Then: o contestador morre e nao e mais roubado
+        assertFalse(challenger.isAlive());
+        assertEquals(2, challenger.getCredits());
+        assertEquals(0 + 4 + 2, actor.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
     }
 
     // ---------- auxiliares ----------

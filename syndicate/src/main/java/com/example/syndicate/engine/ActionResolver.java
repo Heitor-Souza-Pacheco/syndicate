@@ -15,6 +15,7 @@ public class ActionResolver {
     private static final int AJUDA_EXTERNA_GAIN = 2;
     private static final int TAXAR_GAIN = 3;
     private static final int EXTORQUIR_AMOUNT = 2;
+    private static final int MONOPOLIO_GAIN = 4;
 
     private final ActionRules rules;
 
@@ -58,6 +59,8 @@ public class ActionResolver {
             case ESPIONAR -> openChallengeWindow(room, actor, action, target);
 
             case INFILTRAR -> openChallengeWindow(room, actor, action, target);
+
+            case MONOPOLIO -> openChallengeWindow(room, actor, action, target);
 
             default -> throw new UnsupportedOperationException("Acao ainda nao suportada pelo resolver: " + action);
         }
@@ -303,6 +306,8 @@ public class ActionResolver {
 
             case INFILTRAR -> applyInfiltrar(room, pending);
 
+            case MONOPOLIO -> applyMonopolio(room, pending);
+
             default -> throw new UnsupportedOperationException("Efeito ainda nao suportado: " + pending.action());
         }
     }
@@ -408,6 +413,27 @@ public class ActionResolver {
         }
         room.getDeck().returnCards(remaining);
         room.clearCardExchange();
+        endAction(room);
+    }
+
+    private void applyMonopolio(Room room, PendingAction pendingAction){
+
+        Player actor = pendingAction.actor();
+
+        if(!actor.isAlive()){
+            endAction(room);
+            return;
+        }
+
+        actor.addCredits(MONOPOLIO_GAIN);
+
+        for (Player opponent : room.getAlivePlayers()){
+            if(opponent != actor && opponent.getCredits() > 0){
+                opponent.removeCredits(1);
+                actor.addCredits(1);
+            }
+        }
+
         endAction(room);
     }
 }
