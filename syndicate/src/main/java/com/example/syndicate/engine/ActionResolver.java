@@ -5,6 +5,7 @@ import com.example.syndicate.domain.enums.CardType;
 import com.example.syndicate.domain.enums.GameState;
 import com.example.syndicate.domain.model.*;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -55,6 +56,8 @@ public class ActionResolver {
             case EXTORQUIR -> openChallengeWindow(room, actor, action, target);
 
             case ESPIONAR -> openChallengeWindow(room, actor, action, target);
+
+            case INFILTRAR -> openChallengeWindow(room, actor, action, target);
 
             default -> throw new UnsupportedOperationException("Acao ainda nao suportada pelo resolver: " + action);
         }
@@ -295,7 +298,10 @@ public class ActionResolver {
                 startCardLoss(room, pending.target(), CardLoss.Outcome.END_TURN);
             }
             case EXTORQUIR -> applyExtorquir(room, pending);
+
             case ESPIONAR -> applyEspionar(room, pending);
+
+            case INFILTRAR -> applyInfiltrar(room, pending);
 
             default -> throw new UnsupportedOperationException("Efeito ainda nao suportado: " + pending.action());
         }
@@ -358,6 +364,50 @@ public class ActionResolver {
             Card seen = hidden.get(ThreadLocalRandom.current().nextInt(hidden.size()));
             room.setPrivateReveal(new PrivateReveal(pending.actor(), target, seen));
         }
+        endAction(room);
+    }
+
+    private void applyInfiltrar(Room room, PendingAction pending){
+
+        Player actor = pending.actor();
+        int keep = actor.getHiddenCards().size();
+        actor.receiveCards(room.getDeck().draw(2));
+        room.setCardExchange(new CardExchange(actor, keep));
+        room.changeState(GameState.CARD_EXCHANGE);
+    }
+
+    public void chooseCardToKeep(Room room, Player chooser, List<Card> keep){
+
+        if(keep == null){
+            throw new IllegalArgumentException("A cartas mantidas nao podem ser nulas");
+        }
+
+        if(room.getState() != GameState.CARD_EXCHANGE){
+            throw new IllegalStateException("O estado da sala nao permite troca");
+        }
+
+        CardExchange exchange = room.getCardExchange().orElseThrow(() -> new IllegalStateException("Nao existe uma troca pendente"));
+
+        if(chooser != exchange.player()){
+            throw new IllegalStateException("O chooser nao e o mesmo jogador da troca");
+        }
+
+        if(keep.size() != exchange.keep()){
+            throw new IllegalArgumentException("O tamanho das cartas a serem mantidas precisam ser o mesmo tamanho das trocas");
+        }
+
+        List<Card> remaining = new ArrayList<>(chooser.getHiddenCards());
+        for (Card card : keep) {
+            if (!remaining.remove(card)) {
+                throw new IllegalArgumentException("A carta nao esta na mao do jogador");
+            }
+        }
+
+        for (Card discarded : remaining) {
+            chooser.giveBack(discarded);
+        }
+        room.getDeck().returnCards(remaining);
+        room.clearCardExchange();
         endAction(room);
     }
 }

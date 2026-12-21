@@ -102,10 +102,11 @@ public class ActionResolverTest {
         // Given
         Room room = startedRoom(2);
         Player actor = room.getCurrentPlayer();
+        actor.addCredits(ActionType.MONOPOLIO.getCost());
 
         // When / Then
         assertThrows(UnsupportedOperationException.class,
-                () -> resolver.resolve(room, actor, ActionType.INFILTRAR, null));
+                () -> resolver.resolve(room, actor, ActionType.MONOPOLIO, null));
     }
 
     // ---------- renda e ajuda externa ----------
@@ -2175,6 +2176,271 @@ public class ActionResolverTest {
         assertSame(target, reveal.owner());
         assertEquals(new Card(CardType.MAGNATA), reveal.card());
         assertEquals(1, target.getHiddenCards().size());
+    }
+
+    // ---------- infiltrar ----------
+
+    /** Sala em que o jogador da vez tem AGENTE_DUPLO e declara INFILTRAR. */
+    private Room roomWithInfiltrarDeclared(int playerCount) {
+        Room room = startedRoom(playerCount);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.AGENTE_DUPLO, CardType.HACKER);
+        resolver.resolve(room, actor, ActionType.INFILTRAR, null);
+        return room;
+    }
+
+    /** Declara INFILTRAR e fecha a contestacao: o ator ja comprou as duas cartas. */
+    private Room roomInCardExchange(int playerCount) {
+        Room room = roomWithInfiltrarDeclared(playerCount);
+        resolver.closeWindow(room);
+        return room;
+    }
+
+    @Test
+    void infiltrar_abreAJanelaDeContestacaoSemComprarCartas() {
+        // Given / When
+        Room room = roomWithInfiltrarDeclared(3);
+        Player actor = room.getPendingAction().get().actor();
+
+        // Then
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertEquals(2, actor.getHiddenCards().size());
+        assertEquals(18 - 3 * 2, room.getDeck().size());
+    }
+
+    @Test
+    void infiltrar_comAlvo_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player other = otherThan(room, actor);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.INFILTRAR, other));
+    }
+
+    @Test
+    void infiltrar_semContestacao_naoAbreJanelaDeBloqueioEAtorCompraDuasCartas() {
+        // Given
+        Room room = roomWithInfiltrarDeclared(3);
+        Player actor = room.getPendingAction().get().actor();
+        int deckBefore = room.getDeck().size();
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(GameState.CARD_EXCHANGE, room.getState());
+        assertEquals(4, actor.getHiddenCards().size());
+        assertEquals(deckBefore - 2, room.getDeck().size());
+        assertSame(actor, room.getCardExchange().get().player());
+        assertEquals(2, room.getCardExchange().get().keep());
+        assertSame(actor, room.getCurrentPlayer());
+    }
+
+    @Test
+    void chooseCardToKeep_mantendoDuasCartas_devolveAsOutrasAoBaralhoEPassaAVez() {
+        // Given
+        Room room = roomInCardExchange(3);
+        Player actor = room.getCardExchange().get().player();
+        List<Card> hand = actor.getHiddenCards();
+        List<Card> keep = List.of(hand.get(0), hand.get(1));
+        int deckBefore = room.getDeck().size();
+
+        // When
+        resolver.chooseCardToKeep(room, actor, keep);
+
+        // Then
+        assertEquals(2, actor.getHiddenCards().size());
+        assertTrue(actor.getHiddenCards().containsAll(keep));
+        assertEquals(deckBefore + 2, room.getDeck().size());
+        assertTrue(actor.getRevealedCards().isEmpty());
+        assertTrue(room.getCardExchange().isEmpty());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void chooseCardToKeep_comAtorDeCartaUnica_mantemApenasUma() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.AGENTE_DUPLO, CardType.HACKER);
+        actor.loseCard(actor.getHiddenCards().get(1));
+        resolver.resolve(room, actor, ActionType.INFILTRAR, null);
+        resolver.closeWindow(room);
+        assertEquals(1, room.getCardExchange().get().keep());
+        assertEquals(3, actor.getHiddenCards().size());
+        List<Card> keep = List.of(actor.getHiddenCards().get(0));
+
+        // When
+        resolver.chooseCardToKeep(room, actor, keep);
+
+        // Then
+        assertEquals(1, actor.getHiddenCards().size());
+        assertTrue(actor.isAlive());
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void chooseCardToKeep_porJogadorQueNaoEOAtor_lancaExcecaoEMantemATroca() {
+        // Given
+        Room room = roomInCardExchange(3);
+        Player actor = room.getCardExchange().get().player();
+        Player other = otherThan(room, actor);
+        List<Card> keep = other.getHiddenCards();
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.chooseCardToKeep(room, other, keep));
+        assertTrue(room.getCardExchange().isPresent());
+        assertEquals(4, actor.getHiddenCards().size());
+    }
+
+    @Test
+    void chooseCardToKeep_comQuantidadeErrada_lancaExcecaoSemAlterarNada() {
+        // Given
+        Room room = roomInCardExchange(3);
+        Player actor = room.getCardExchange().get().player();
+        List<Card> tooFew = List.of(actor.getHiddenCards().get(0));
+        List<Card> tooMany = actor.getHiddenCards();
+        int deckBefore = room.getDeck().size();
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> resolver.chooseCardToKeep(room, actor, tooFew));
+        assertThrows(IllegalArgumentException.class, () -> resolver.chooseCardToKeep(room, actor, tooMany));
+        assertEquals(4, actor.getHiddenCards().size());
+        assertEquals(deckBefore, room.getDeck().size());
+        assertTrue(room.getCardExchange().isPresent());
+    }
+
+    @Test
+    void chooseCardToKeep_comCartaForaDaMao_lancaExcecaoSemAlterarNada() {
+        // Given
+        Room room = roomInCardExchange(3);
+        Player actor = room.getCardExchange().get().player();
+        Card notInHand = cardMissingFrom(actor);
+        List<Card> keep = List.of(actor.getHiddenCards().get(0), notInHand);
+        int deckBefore = room.getDeck().size();
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> resolver.chooseCardToKeep(room, actor, keep));
+        assertEquals(4, actor.getHiddenCards().size());
+        assertEquals(deckBefore, room.getDeck().size());
+        assertEquals(GameState.CARD_EXCHANGE, room.getState());
+    }
+
+    @Test
+    void chooseCardToKeep_comMesmaCartaDuasVezesMasSoUmaNaMao_lancaExcecao() {
+        // Given
+        Room room = roomInCardExchange(3);
+        Player actor = room.getCardExchange().get().player();
+        Card single = actor.getHiddenCards().get(0);
+        long copies = actor.getHiddenCards().stream().filter(single::equals).count();
+        // so faz sentido testar o caso quando a mao nao tem duas copias desta carta
+        if (copies >= 2) {
+            return;
+        }
+        List<Card> keep = List.of(single, single);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> resolver.chooseCardToKeep(room, actor, keep));
+        assertEquals(4, actor.getHiddenCards().size());
+    }
+
+    @Test
+    void chooseCardToKeep_comListaNula_lancaExcecao() {
+        // Given
+        Room room = roomInCardExchange(3);
+        Player actor = room.getCardExchange().get().player();
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> resolver.chooseCardToKeep(room, actor, null));
+    }
+
+    @Test
+    void chooseCardToKeep_foraDaFaseDeTroca_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        List<Card> keep = actor.getHiddenCards();
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.chooseCardToKeep(room, actor, keep));
+    }
+
+    @Test
+    void chooseCardToKeep_semTrocaPendenteEmCardExchange_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        List<Card> keep = actor.getHiddenCards();
+        room.changeState(GameState.CARD_EXCHANGE);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.chooseCardToKeep(room, actor, keep));
+    }
+
+    @Test
+    void chooseCardToKeep_chamadoDuasVezes_aSegundaLancaExcecao() {
+        // Given
+        Room room = roomInCardExchange(3);
+        Player actor = room.getCardExchange().get().player();
+        List<Card> keep = List.of(actor.getHiddenCards().get(0), actor.getHiddenCards().get(1));
+        resolver.chooseCardToKeep(room, actor, keep);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.chooseCardToKeep(room, actor, keep));
+    }
+
+    @Test
+    void infiltrar_atorBlefaEAlguemContesta_atorPerdeCartaESemComprar() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.MAGNATA, CardType.MAGNATA);
+        Player challenger = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.INFILTRAR, null);
+        int deckBefore = room.getDeck().size();
+
+        // When
+        resolver.challenge(room, challenger);
+        resolver.chooseCardToLose(room, actor, actor.getHiddenCards().get(0));
+
+        // Then
+        assertEquals(1, actor.getHiddenCards().size());
+        assertEquals(deckBefore, room.getDeck().size());
+        assertTrue(room.getCardExchange().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void infiltrar_contestacaoFalhaENinguemMais_atorAindaTrocaAsCartas() {
+        // Given
+        Room room = roomWithInfiltrarDeclared(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player challenger = otherThan(room, actor);
+
+        // When: o contestador erra, perde uma carta e a acao segue
+        resolver.challenge(room, challenger);
+        resolver.chooseCardToLose(room, challenger, challenger.getHiddenCards().get(0));
+
+        // Then
+        assertEquals(GameState.CARD_EXCHANGE, room.getState());
+        assertEquals(4, actor.getHiddenCards().size());
+    }
+
+    @Test
+    void infiltrar_naoPodeSerBloqueada() {
+        // Given
+        Room room = roomWithInfiltrarDeclared(3);
+        Player blocker = otherThan(room, room.getPendingAction().get().actor());
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.block(room, blocker, CardType.MAGNATA));
     }
 
     // ---------- auxiliares ----------

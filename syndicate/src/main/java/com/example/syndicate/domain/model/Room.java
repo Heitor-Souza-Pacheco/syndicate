@@ -235,7 +235,7 @@ public class Room {
     public void setCardExchange(CardExchange exchange){
 
         if(exchange == null){
-            throw new IllegalStateException("O troca nao pode ser nula");
+            throw new IllegalArgumentException("A troca nao pode ser nula");
         }
         if(state == GameState.WAITING_FOR_PLAYERS || state == GameState.GAME_OVER){
             throw new IllegalStateException("A fase do jogo nao permite a acao");

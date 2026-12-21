@@ -642,6 +642,90 @@ public class RoomTest {
                 () -> new PrivateReveal(player, player, new Card(CardType.HACKER)));
     }
 
+    @Test
+    void getCardExchange_semTroca_devolveVazio() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+
+        // When / Then
+        assertTrue(room.getCardExchange().isEmpty());
+    }
+
+    @Test
+    void setCardExchange_comJogoEmAndamento_guardaATroca() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        CardExchange exchange = new CardExchange(room.getCurrentPlayer(), 2);
+
+        // When
+        room.setCardExchange(exchange);
+
+        // Then
+        assertSame(exchange, room.getCardExchange().get());
+    }
+
+    @Test
+    void setCardExchange_comTrocaNula_lancaIllegalArgument() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> room.setCardExchange(null));
+    }
+
+    @Test
+    void setCardExchange_comJogoNaoIniciado_lancaExcecao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        CardExchange exchange = new CardExchange(room.getPlayers().get(0), 2);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setCardExchange(exchange));
+    }
+
+    @Test
+    void setCardExchange_comOutraTrocaPendente_lancaExcecaoEMantemAPrimeira() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        CardExchange first = new CardExchange(room.getPlayers().get(0), 2);
+        CardExchange second = new CardExchange(room.getPlayers().get(1), 1);
+        room.setCardExchange(first);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setCardExchange(second));
+        assertSame(first, room.getCardExchange().get());
+    }
+
+    @Test
+    void clearCardExchange_liberaASalaParaUmaNovaTroca() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        room.setCardExchange(new CardExchange(room.getPlayers().get(0), 2));
+
+        // When
+        room.clearCardExchange();
+
+        // Then
+        assertTrue(room.getCardExchange().isEmpty());
+        assertDoesNotThrow(() -> room.setCardExchange(new CardExchange(room.getPlayers().get(1), 1)));
+    }
+
+    @Test
+    void cardExchange_comJogadorNuloOuQuantidadeInvalida_lancaExcecao() {
+        // Given
+        Player player = Player.human("p1", "Ana", 2);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> new CardExchange(null, 2));
+        assertThrows(IllegalArgumentException.class, () -> new CardExchange(player, 0));
+        assertThrows(IllegalArgumentException.class, () -> new CardExchange(player, -1));
+    }
+
     private PendingAction coupAgainstNextPlayer(Room room) {
         Player actor = room.getCurrentPlayer();
         Player target = room.getPlayers().stream()

@@ -214,6 +214,52 @@ public class PlayerTest {
     }
 
     @Test
+    void giveBack_removeACartaDaMaoSemRevelar() {
+        // Given
+        Player player = Player.human("p1", "Ana", 2);
+        player.receiveCards(List.of(MAGNATA, HACKER, SICARIO));
+
+        // When
+        player.giveBack(HACKER);
+
+        // Then
+        assertEquals(List.of(MAGNATA, SICARIO), player.getHiddenCards());
+        assertTrue(player.getRevealedCards().isEmpty());
+    }
+
+    @Test
+    void giveBack_comCartaForaDaMao_lancaExcecaoSemAlterarAMao() {
+        // Given
+        Player player = Player.human("p1", "Ana", 2);
+        player.receiveCards(List.of(MAGNATA, HACKER));
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> player.giveBack(SICARIO));
+        assertEquals(2, player.getHiddenCards().size());
+    }
+
+    @Test
+    void giveBack_daUltimaCarta_lancaExcecaoEMantemOJogadorVivo() {
+        // Given
+        Player player = Player.human("p1", "Ana", 2);
+        player.receiveCards(List.of(MAGNATA));
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> player.giveBack(MAGNATA));
+        assertTrue(player.isAlive());
+        assertEquals(1, player.getHiddenCards().size());
+    }
+
+    @Test
+    void giveBack_semCartas_lancaExcecao() {
+        // Given
+        Player player = Player.human("p1", "Ana", 2);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> player.giveBack(MAGNATA));
+    }
+
+    @Test
     void getHiddenCards_devolveCopiaQueNaoAlteraAMao() {
         // Given
         Player player = Player.human("p1", "Ana", 2);
