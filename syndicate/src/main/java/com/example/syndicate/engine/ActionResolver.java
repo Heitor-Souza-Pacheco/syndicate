@@ -12,6 +12,7 @@ public class ActionResolver {
     private static final int RENDA_GAIN = 1;
     private static final int AJUDA_EXTERNA_GAIN = 2;
     private static final int TAXAR_GAIN = 3;
+    private static final int EXTORQUIR_AMOUNT = 2;
 
     private final ActionRules rules;
 
@@ -49,6 +50,8 @@ public class ActionResolver {
             case TAXAR -> openChallengeWindow(room, actor, action, target);
 
             case ELIMINAR -> openChallengeWindow(room, actor, action, target);
+
+            case EXTORQUIR -> openChallengeWindow(room, actor, action, target);
 
 
             default -> throw new UnsupportedOperationException("Acao ainda nao suportada pelo resolver: " + action);
@@ -289,6 +292,8 @@ public class ActionResolver {
                 }
                 startCardLoss(room, pending.target(), CardLoss.Outcome.END_TURN);
             }
+            case EXTORQUIR -> applyExtorquir(room, pending);
+
             default -> throw new UnsupportedOperationException("Efeito ainda nao suportado: " + pending.action());
         }
     }
@@ -332,6 +337,14 @@ public class ActionResolver {
         // ação com alvo: só o alvo bloqueia, e ele precisa estar vivo
         return !pending.action().requiresTarget() || pending.target().isAlive();
     }
+
+    private void applyExtorquir(Room room, PendingAction pending) {
+        Player target = pending.target();
+        if (target.isAlive()) {
+            int stolen = Math.min(EXTORQUIR_AMOUNT, target.getCredits());
+            target.removeCredits(stolen);
+            pending.actor().addCredits(stolen);
+        }
+        endAction(room);
+    }
 }
-
-

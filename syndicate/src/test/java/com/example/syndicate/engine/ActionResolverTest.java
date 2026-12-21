@@ -1741,6 +1741,225 @@ public class ActionResolverTest {
         assertEquals(5, actor.getCredits());
     }
 
+    // ---------- extorquir ----------
+
+    /** Sala em que o jogador da vez tem MERCENARIO e declara EXTORQUIR contra outro jogador. */
+    private Room roomWithExtorquirDeclared(int playerCount, int targetCredits) {
+        Room room = startedRoom(playerCount);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.MERCENARIO, CardType.HACKER);
+        Player target = otherThan(room, actor);
+        target.removeCredits(target.getCredits());
+        target.addCredits(targetCredits);
+        resolver.resolve(room, actor, ActionType.EXTORQUIR, target);
+        return room;
+    }
+
+    @Test
+    void extorquir_abreAJanelaDeContestacaoSemMoverCreditos() {
+        // Given / When
+        Room room = roomWithExtorquirDeclared(3, 5);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+
+        // Then
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertEquals(2, actor.getCredits());
+        assertEquals(5, target.getCredits());
+    }
+
+    @Test
+    void extorquir_semAlvo_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.EXTORQUIR, null));
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void extorquir_semContestacaoNemBloqueio_roubaDoisCreditos() {
+        // Given
+        Room room = roomWithExtorquirDeclared(3, 5);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+
+        // When
+        resolver.closeWindow(room);
+        assertEquals(GameState.BLOCK_WINDOW, room.getState());
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(4, actor.getCredits());
+        assertEquals(3, target.getCredits());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void extorquir_comAlvoComUmCredito_roubaApenasUm() {
+        // Given
+        Room room = roomWithExtorquirDeclared(3, 1);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+
+        // When
+        resolver.closeWindow(room);
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(3, actor.getCredits());
+        assertEquals(0, target.getCredits());
+    }
+
+    @Test
+    void extorquir_comAlvoSemCreditos_naoRoubaENaoTravaASala() {
+        // Given
+        Room room = roomWithExtorquirDeclared(3, 0);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+
+        // When
+        resolver.closeWindow(room);
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(2, actor.getCredits());
+        assertEquals(0, target.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void extorquir_bloqueadoPeloAlvoComAgenteDuplo_naoRouba() {
+        // Given
+        Room room = roomWithExtorquirDeclared(3, 5);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        resolver.closeWindow(room);
+
+        // When
+        resolver.block(room, target, CardType.AGENTE_DUPLO);
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(2, actor.getCredits());
+        assertEquals(5, target.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void extorquir_bloqueadoPeloAlvoComMercenario_naoRouba() {
+        // Given
+        Room room = roomWithExtorquirDeclared(3, 5);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        resolver.closeWindow(room);
+
+        // When
+        resolver.block(room, target, CardType.MERCENARIO);
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(2, actor.getCredits());
+        assertEquals(5, target.getCredits());
+    }
+
+    @Test
+    void extorquir_bloqueioComCartaQueNaoBloqueia_lancaExcecao() {
+        // Given
+        Room room = roomWithExtorquirDeclared(3, 5);
+        Player target = room.getPendingAction().get().target();
+        resolver.closeWindow(room);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.block(room, target, CardType.MAGNATA));
+        assertEquals(GameState.BLOCK_WINDOW, room.getState());
+    }
+
+    @Test
+    void extorquir_soOAlvoPodeBloquear() {
+        // Given
+        Room room = roomWithExtorquirDeclared(4, 5);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        Player third = room.getPlayers().stream()
+                .filter(player -> player != actor && player != target)
+                .findFirst()
+                .orElseThrow();
+        resolver.closeWindow(room);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.block(room, third, CardType.AGENTE_DUPLO));
+    }
+
+    @Test
+    void extorquir_contestadoPeloAlvoQuandoAtorBlefa_atorPerdeECustoVolta() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.HACKER, CardType.HACKER);
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.EXTORQUIR, target);
+
+        // When
+        resolver.challenge(room, target);
+        resolver.chooseCardToLose(room, actor, actor.getHiddenCards().get(0));
+
+        // Then
+        assertEquals(1, actor.getHiddenCards().size());
+        assertEquals(2, actor.getCredits());
+        assertEquals(2, target.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void extorquir_alvoContestaEErraEMorre_naoRoubaDeJogadorEliminado() {
+        // Given
+        Room room = roomWithExtorquirDeclared(3, 5);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        target.loseCard(target.getHiddenCards().getFirst());
+
+        // When: o alvo erra a contestacao e perde a ultima carta
+        resolver.challenge(room, target);
+
+        // Then
+        assertFalse(target.isAlive());
+        assertEquals(2, actor.getCredits());
+        assertEquals(5, target.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void extorquir_bloqueioContestadoEPerdido_roubaMesmoAssim() {
+        // Given
+        Room room = roomWithExtorquirDeclared(3, 5);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        giveHand(target, CardType.HACKER, CardType.HACKER);
+        resolver.closeWindow(room);
+        resolver.block(room, target, CardType.AGENTE_DUPLO);
+
+        // When: o ator contesta o bloqueio, o alvo blefou e perde uma carta
+        resolver.challenge(room, actor);
+        resolver.chooseCardToLose(room, target, target.getHiddenCards().get(0));
+
+        // Then: o bloqueio caiu e o roubo acontece
+        assertEquals(4, actor.getCredits());
+        assertEquals(3, target.getCredits());
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
     // ---------- auxiliares ----------
 
     private Room startedRoom(int playerCount) {
