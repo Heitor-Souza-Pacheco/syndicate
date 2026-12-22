@@ -6,7 +6,9 @@ import com.example.syndicate.domain.enums.GameState;
 import com.example.syndicate.domain.model.*;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 
 public class ActionResolver {
@@ -67,6 +69,8 @@ public class ActionResolver {
             case DRENAGEM_TOTAL -> openChallengeWindow(room, actor, action, target);
 
             case VAZAMENTO_PUBLICO -> openChallengeWindow(room, actor, action, target);
+
+            case SABOTAGEM_DE_DADOS -> openChallengeWindow(room, actor, action, target);
 
             default -> throw new UnsupportedOperationException("Acao ainda nao suportada pelo resolver: " + action);
         }
@@ -318,6 +322,8 @@ public class ActionResolver {
 
             case VAZAMENTO_PUBLICO -> applyVazamentoPublico(room, pending);
 
+            case SABOTAGEM_DE_DADOS -> applySabotagemDeDados(room, pending);
+
             default -> throw new UnsupportedOperationException("Efeito ainda nao suportado: " + pending.action());
         }
     }
@@ -461,6 +467,35 @@ public class ActionResolver {
         endAction(room);
     }
 
+    public void chooseCardToSwap(Room room, Player chooser, Card card) {
+
+        if (room.getState() != GameState.CARD_SWAP) {
+            throw new IllegalStateException("O estado da sala nao permite a acao");
+        }
+
+        PendingAction pending = room.getPendingAction()
+                .orElseThrow(() -> new IllegalStateException("Nao existe uma acao pendente"));
+        room.getHandsReveal()
+                .orElseThrow(() -> new IllegalStateException("Nao existem maos reveladas"));
+
+        if (chooser != pending.actor()) {
+            throw new IllegalStateException("Apenas o autor da acao escolhe a carta");
+        }
+
+        Player target = pending.target();
+        if (!target.isAlive()) {
+            throw new IllegalStateException("O alvo nao esta mais vivo");
+        }
+        if (card == null || !target.getHiddenCards().contains(card)) {
+            throw new IllegalArgumentException("A carta nao esta na mao do alvo");
+        }
+
+        room.getDeck().returnCards(List.of(card));
+        target.replaceCard(card, room.getDeck().draw());
+        room.clearHandsReveal();
+        endAction(room);
+    }
+
     private void applyMonopolio(Room room, PendingAction pendingAction){
 
         Player actor = pendingAction.actor();
@@ -506,5 +541,26 @@ public class ActionResolver {
         room.setPrivateReveal(new PrivateReveal(pending.actor(), target, seen));
 
         room.changeState(GameState.REVEAL_DECISION);
+    }
+
+    private void applySabotagemDeDados(Room room, PendingAction pending){
+
+        Player target = pending.target();
+        Player actor = pending.actor();
+
+        if(!target.isAlive()){
+            endAction(room);
+            return;
+        }
+
+        Map<Player, List<Card>> hands = new HashMap<>();
+        for (Player player : room.getAlivePlayers()) {
+            if (player != actor) {
+                hands.put(player, player.getHiddenCards());
+            }
+        }
+
+        room.setHandsReveal(new HandsReveal(actor, hands));
+        room.changeState(GameState.CARD_SWAP);
     }
 }

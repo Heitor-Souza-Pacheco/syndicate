@@ -16,6 +16,7 @@ import com.example.syndicate.domain.enums.CardType;
 import com.example.syndicate.domain.enums.GameState;
 import com.example.syndicate.domain.model.Card;
 import com.example.syndicate.domain.model.CardLoss;
+import com.example.syndicate.domain.model.HandsReveal;
 import com.example.syndicate.domain.model.Player;
 import com.example.syndicate.domain.model.PrivateReveal;
 import com.example.syndicate.domain.model.PublicReveal;
@@ -99,16 +100,17 @@ public class ActionResolverTest {
     }
 
     @Test
-    void resolve_comAcaoAindaNaoSuportada_lancaExcecao() {
-        // Given
-        Room room = startedRoom(2);
-        Player actor = room.getCurrentPlayer();
-        actor.addCredits(ActionType.SABOTAGEM_DE_DADOS.getCost());
-        Player target = otherThan(room, actor);
+    void resolve_todasAsAcoesDoEnumTemSuporteNoResolver() {
+        // Given: cada acao e declarada por um ator com creditos e cartas suficientes
+        for (ActionType action : ActionType.values()) {
+            Room room = startedRoom(3);
+            Player actor = room.getCurrentPlayer();
+            actor.addCredits(7);
+            Player target = action.requiresTarget() ? otherThan(room, actor) : null;
 
-        // When / Then
-        assertThrows(UnsupportedOperationException.class,
-                () -> resolver.resolve(room, actor, ActionType.SABOTAGEM_DE_DADOS, target));
+            // When / Then: nenhuma acao pode cair no "default" do resolve
+            assertDoesNotThrow(() -> resolver.resolve(room, actor, action, target), action.toString());
+        }
     }
 
     // ---------- renda e ajuda externa ----------
@@ -3309,6 +3311,334 @@ public class ActionResolverTest {
         assertEquals(2, actor.getCredits());
         assertEquals(1, actor.getHiddenCards().size());
         assertTrue(room.getPrivateReveal().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    // ---------- sabotagem de dados (sobrecarga do agente duplo) ----------
+
+    private static final int SABOTAGEM_COST = 3;
+
+    /** Sala em que o jogador da vez tem AGENTE_DUPLO e declara SABOTAGEM_DE_DADOS contra outro jogador. */
+    private Room roomWithSabotagemDeclared(int playerCount) {
+        Room room = startedRoom(playerCount);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.AGENTE_DUPLO, CardType.MAGNATA);
+        actor.addCredits(SABOTAGEM_COST);
+        Player target = otherThan(room, actor);
+        giveHand(target, CardType.SICARIO, CardType.GUARDIA);
+        resolver.resolve(room, actor, ActionType.SABOTAGEM_DE_DADOS, target);
+        return room;
+    }
+
+    /** Declara e fecha a contestacao: o ator ja viu as maos e a sala espera a escolha. */
+    private Room roomWaitingCardSwap(int playerCount) {
+        Room room = roomWithSabotagemDeclared(playerCount);
+        resolver.closeWindow(room);
+        return room;
+    }
+
+    @Test
+    void sabotagem_abreAJanelaDeContestacaoECobraTresSemRevelarNada() {
+        // Given / When
+        Room room = roomWithSabotagemDeclared(3);
+        Player actor = room.getPendingAction().get().actor();
+
+        // Then
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertEquals(2, actor.getCredits());
+        assertTrue(room.getHandsReveal().isEmpty());
+    }
+
+    @Test
+    void sabotagem_semCreditosSuficientes_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.SABOTAGEM_DE_DADOS, target));
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void sabotagem_semAlvo_lancaExcecaoSemCobrar() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(SABOTAGEM_COST);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.SABOTAGEM_DE_DADOS, null));
+        assertEquals(2 + SABOTAGEM_COST, actor.getCredits());
+    }
+
+    @Test
+    void sabotagem_semContestacao_naoAbreBloqueioEAtorVeAsMaosDeTodosMenosAsDele() {
+        // Given
+        Room room = roomWithSabotagemDeclared(4);
+        Player actor = room.getPendingAction().get().actor();
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(GameState.CARD_SWAP, room.getState());
+        HandsReveal reveal = room.getHandsReveal().orElseThrow();
+        assertSame(actor, reveal.viewer());
+        assertEquals(3, reveal.hands().size());
+        assertFalse(reveal.hands().containsKey(actor));
+        for (Player player : room.getPlayers()) {
+            if (player != actor) {
+                assertEquals(player.getHiddenCards(), reveal.hands().get(player));
+            }
+        }
+        assertSame(actor, room.getCurrentPlayer());
+    }
+
+    @Test
+    void sabotagem_naoIncluiJogadoresEliminadosNasMaosReveladas() {
+        // Given
+        Room room = roomWithSabotagemDeclared(4);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        Player dead = room.getPlayers().stream()
+                .filter(player -> player != actor && player != target)
+                .findFirst()
+                .orElseThrow();
+        eliminate(dead);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        HandsReveal reveal = room.getHandsReveal().orElseThrow();
+        assertFalse(reveal.hands().containsKey(dead));
+        assertTrue(reveal.hands().containsKey(target));
+    }
+
+    @Test
+    void chooseCardToSwap_trocaACartaEscolhidaDoAlvoPorOutraDoBaralho() {
+        // Given
+        Room room = roomWaitingCardSwap(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        Card chosen = target.getHiddenCards().get(0);
+        Card untouched = target.getHiddenCards().get(1);
+        int deckBefore = room.getDeck().size();
+
+        // When
+        resolver.chooseCardToSwap(room, actor, chosen);
+
+        // Then
+        assertEquals(2, target.getHiddenCards().size());
+        assertTrue(target.getHiddenCards().contains(untouched));
+        assertTrue(target.getRevealedCards().isEmpty());
+        assertEquals(deckBefore, room.getDeck().size());
+        assertTrue(room.getHandsReveal().isEmpty());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void chooseCardToSwap_naoFazOAlvoPerderVida() {
+        // Given
+        Room room = roomWaitingCardSwap(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+
+        // When
+        resolver.chooseCardToSwap(room, actor, target.getHiddenCards().get(0));
+
+        // Then
+        assertTrue(target.isAlive());
+        assertEquals(2, target.getHiddenCards().size());
+    }
+
+    @Test
+    void chooseCardToSwap_limpaAsMaosReveladasLogoDepoisDeUsar() {
+        // Given
+        Room room = roomWaitingCardSwap(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+
+        // When
+        resolver.chooseCardToSwap(room, actor, target.getHiddenCards().get(0));
+
+        // Then: o dado mais sensivel nao fica parado na sala
+        assertTrue(room.getHandsReveal().isEmpty());
+    }
+
+    @Test
+    void chooseCardToSwap_porQuemNaoEOAtor_lancaExcecaoEMantemAFase() {
+        // Given
+        Room room = roomWaitingCardSwap(3);
+        Player target = room.getPendingAction().get().target();
+        Card chosen = target.getHiddenCards().get(0);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.chooseCardToSwap(room, target, chosen));
+        assertEquals(GameState.CARD_SWAP, room.getState());
+        assertTrue(room.getHandsReveal().isPresent());
+    }
+
+    @Test
+    void chooseCardToSwap_comCartaForaDaMaoDoAlvo_lancaExcecaoSemAlterarOBaralho() {
+        // Given
+        Room room = roomWaitingCardSwap(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        Card notInHand = cardMissingFrom(target);
+        int deckBefore = room.getDeck().size();
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.chooseCardToSwap(room, actor, notInHand));
+        assertEquals(deckBefore, room.getDeck().size());
+        assertEquals(GameState.CARD_SWAP, room.getState());
+        assertTrue(room.getHandsReveal().isPresent());
+    }
+
+    @Test
+    void chooseCardToSwap_comCartaDeOutroJogadorQueNaoEOAlvo_lancaExcecao() {
+        // Given
+        Room room = roomWaitingCardSwap(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        Player third = room.getPlayers().stream()
+                .filter(player -> player != actor && player != target)
+                .findFirst()
+                .orElseThrow();
+        giveHand(third, CardType.HACKER, CardType.HACKER);
+        giveHand(target, CardType.SICARIO, CardType.GUARDIA);
+
+        // When / Then: o ator viu a mao do terceiro, mas so o alvo pode ser afetado
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.chooseCardToSwap(room, actor, new Card(CardType.HACKER)));
+    }
+
+    @Test
+    void chooseCardToSwap_comCartaNula_lancaExcecao() {
+        // Given
+        Room room = roomWaitingCardSwap(3);
+        Player actor = room.getPendingAction().get().actor();
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.chooseCardToSwap(room, actor, null));
+    }
+
+    @Test
+    void chooseCardToSwap_foraDaFaseDeTroca_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Card card = otherThan(room, actor).getHiddenCards().get(0);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.chooseCardToSwap(room, actor, card));
+    }
+
+    @Test
+    void chooseCardToSwap_semPedidoOuMaosReveladas_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Card card = otherThan(room, actor).getHiddenCards().get(0);
+        room.changeState(GameState.CARD_SWAP);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.chooseCardToSwap(room, actor, card));
+    }
+
+    @Test
+    void chooseCardToSwap_chamadoDuasVezes_aSegundaLancaExcecao() {
+        // Given
+        Room room = roomWaitingCardSwap(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        resolver.chooseCardToSwap(room, actor, target.getHiddenCards().get(0));
+        Card another = target.getHiddenCards().get(0);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.chooseCardToSwap(room, actor, another));
+    }
+
+    @Test
+    void sabotagem_naoPodeSerBloqueada() {
+        // Given
+        Room room = roomWithSabotagemDeclared(3);
+        Player target = room.getPendingAction().get().target();
+        resolver.closeWindow(room);
+
+        // When / Then
+        assertEquals(GameState.CARD_SWAP, room.getState());
+        assertThrows(IllegalStateException.class,
+                () -> resolver.block(room, target, CardType.MAGNATA));
+    }
+
+    @Test
+    void sabotagem_alvoContestaEErraEMorre_naoRevelaMaosENaoTravaASala() {
+        // Given
+        Room room = roomWithSabotagemDeclared(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        target.loseCard(target.getHiddenCards().getFirst());
+
+        // When
+        resolver.challenge(room, target);
+
+        // Then
+        assertFalse(target.isAlive());
+        assertTrue(room.getHandsReveal().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void sabotagem_alvoContestaEErraEFicaVivo_aAcaoSegueEOAtorAindaEscolhe() {
+        // Given
+        Room room = roomWithSabotagemDeclared(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+
+        // When
+        resolver.challenge(room, target);
+        resolver.chooseCardToLose(room, target, target.getHiddenCards().get(0));
+
+        // Then
+        assertEquals(GameState.CARD_SWAP, room.getState());
+        assertEquals(1, target.getHiddenCards().size());
+        assertEquals(target.getHiddenCards(), room.getHandsReveal().get().hands().get(target));
+        assertSame(actor, room.getCurrentPlayer());
+    }
+
+    @Test
+    void sabotagem_atorBlefaEAlvoContesta_atorPerdeCartaECustoNaoVolta() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.MAGNATA, CardType.MAGNATA);
+        actor.addCredits(SABOTAGEM_COST);
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.SABOTAGEM_DE_DADOS, target);
+
+        // When
+        resolver.challenge(room, target);
+        resolver.chooseCardToLose(room, actor, actor.getHiddenCards().get(0));
+
+        // Then: sobrecarga pega no blefe perde os 3 creditos pagos e uma carta
+        assertEquals(2, actor.getCredits());
+        assertEquals(1, actor.getHiddenCards().size());
+        assertTrue(room.getHandsReveal().isEmpty());
         assertEquals(GameState.TURN_START, room.getState());
         assertNotCurrent(room, actor);
     }
