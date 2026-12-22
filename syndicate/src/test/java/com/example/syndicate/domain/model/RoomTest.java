@@ -726,6 +726,105 @@ public class RoomTest {
         assertThrows(IllegalArgumentException.class, () -> new CardExchange(player, -1));
     }
 
+    @Test
+    void getPublicReveal_semRevelacao_devolveVazio() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+
+        // When / Then
+        assertTrue(room.getPublicReveal().isEmpty());
+    }
+
+    @Test
+    void setPublicReveal_comJogoEmAndamento_guardaARevelacao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        PublicReveal reveal = new PublicReveal(room.getPlayers().get(1), new Card(CardType.HACKER));
+
+        // When
+        room.setPublicReveal(reveal);
+
+        // Then
+        assertSame(reveal, room.getPublicReveal().get());
+    }
+
+    @Test
+    void setPublicReveal_comRevelacaoNula_lancaExcecaoMesmoComUmaJaGuardada() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        room.setPublicReveal(new PublicReveal(room.getPlayers().get(1), new Card(CardType.HACKER)));
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> room.setPublicReveal(null));
+    }
+
+    @Test
+    void setPublicReveal_comJogoNaoIniciado_lancaExcecao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        PublicReveal reveal = new PublicReveal(room.getPlayers().get(0), new Card(CardType.HACKER));
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setPublicReveal(reveal));
+        assertTrue(room.getPublicReveal().isEmpty());
+    }
+
+    @Test
+    void setPublicReveal_comJogoEncerrado_lancaExcecao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        PublicReveal reveal = new PublicReveal(room.getPlayers().get(0), new Card(CardType.HACKER));
+        room.changeState(GameState.GAME_OVER);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setPublicReveal(reveal));
+    }
+
+    @Test
+    void setPublicReveal_comOutraRevelacaoPendente_substituiAAnterior() {
+        // Given
+        Room room = roomWithPlayers(3);
+        room.startGame(MIN_PLAYERS);
+        List<Player> players = room.getPlayers();
+        PublicReveal first = new PublicReveal(players.get(1), new Card(CardType.HACKER));
+        PublicReveal second = new PublicReveal(players.get(2), new Card(CardType.MAGNATA));
+        room.setPublicReveal(first);
+
+        // When
+        room.setPublicReveal(second);
+
+        // Then
+        assertSame(second, room.getPublicReveal().get());
+    }
+
+    @Test
+    void clearPublicReveal_removeARevelacao() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+        room.setPublicReveal(new PublicReveal(room.getPlayers().get(1), new Card(CardType.HACKER)));
+
+        // When
+        room.clearPublicReveal();
+
+        // Then
+        assertTrue(room.getPublicReveal().isEmpty());
+    }
+
+    @Test
+    void publicReveal_comCamposNulos_lancaExcecao() {
+        // Given
+        Player owner = Player.human("p1", "Ana", 2);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> new PublicReveal(null, new Card(CardType.HACKER)));
+        assertThrows(IllegalArgumentException.class, () -> new PublicReveal(owner, null));
+    }
+
     private PendingAction coupAgainstNextPlayer(Room room) {
         Player actor = room.getCurrentPlayer();
         Player target = room.getPlayers().stream()

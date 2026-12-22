@@ -18,6 +18,7 @@ import com.example.syndicate.domain.model.Card;
 import com.example.syndicate.domain.model.CardLoss;
 import com.example.syndicate.domain.model.Player;
 import com.example.syndicate.domain.model.PrivateReveal;
+import com.example.syndicate.domain.model.PublicReveal;
 import com.example.syndicate.domain.model.Room;
 
 public class ActionResolverTest {
@@ -3030,6 +3031,286 @@ public class ActionResolverTest {
 
         // When / Then
         assertThrows(IllegalStateException.class, () -> resolver.challenge(room, others.get(1)));
+    }
+
+    // ---------- vazamento publico (sobrecarga do hacker) ----------
+
+    private static final int VAZAMENTO_PUBLICO_COST = 3;
+
+    /** Sala em que o jogador da vez tem HACKER e declara VAZAMENTO_PUBLICO contra outro jogador. */
+    private Room roomWithVazamentoDeclared(int playerCount) {
+        Room room = startedRoom(playerCount);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.HACKER, CardType.MAGNATA);
+        actor.addCredits(VAZAMENTO_PUBLICO_COST);
+        Player target = otherThan(room, actor);
+        giveHand(target, CardType.SICARIO, CardType.GUARDIA);
+        resolver.resolve(room, actor, ActionType.VAZAMENTO_PUBLICO, target);
+        return room;
+    }
+
+    /** Declara e fecha a contestacao: o ator ja viu a carta e a sala espera a decisao. */
+    private Room roomWaitingRevealDecision(int playerCount) {
+        Room room = roomWithVazamentoDeclared(playerCount);
+        resolver.closeWindow(room);
+        return room;
+    }
+
+    @Test
+    void vazamentoPublico_abreAJanelaDeContestacaoECobraTresSemRevelarNada() {
+        // Given / When
+        Room room = roomWithVazamentoDeclared(3);
+        Player actor = room.getPendingAction().get().actor();
+
+        // Then
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertEquals(2, actor.getCredits());
+        assertTrue(room.getPrivateReveal().isEmpty());
+        assertTrue(room.getPublicReveal().isEmpty());
+    }
+
+    @Test
+    void vazamentoPublico_semCreditosSuficientes_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        Player target = otherThan(room, actor);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.VAZAMENTO_PUBLICO, target));
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void vazamentoPublico_semAlvo_lancaExcecaoSemCobrar() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        actor.addCredits(VAZAMENTO_PUBLICO_COST);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(room, actor, ActionType.VAZAMENTO_PUBLICO, null));
+        assertEquals(2 + VAZAMENTO_PUBLICO_COST, actor.getCredits());
+    }
+
+    @Test
+    void vazamentoPublico_semContestacao_naoAbreBloqueioEEsperaADecisaoDoAtor() {
+        // Given
+        Room room = roomWithVazamentoDeclared(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(GameState.REVEAL_DECISION, room.getState());
+        PrivateReveal seen = room.getPrivateReveal().orElseThrow();
+        assertSame(actor, seen.viewer());
+        assertSame(target, seen.owner());
+        assertTrue(target.getHiddenCards().contains(seen.card()));
+        assertTrue(room.getPublicReveal().isEmpty());
+        assertSame(actor, room.getCurrentPlayer());
+    }
+
+    @Test
+    void decideForcedReveal_naoForcando_apenasEncerraSemMexerNasCartas() {
+        // Given
+        Room room = roomWaitingRevealDecision(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        List<Card> targetBefore = target.getHiddenCards();
+        int deckBefore = room.getDeck().size();
+
+        // When
+        resolver.decideForcedReveal(room, actor, false);
+
+        // Then
+        assertEquals(targetBefore, target.getHiddenCards());
+        assertEquals(deckBefore, room.getDeck().size());
+        assertTrue(room.getPublicReveal().isEmpty());
+        assertTrue(room.getPrivateReveal().isEmpty());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void decideForcedReveal_forcando_revelaParaTodosETrocaACartaDoAlvo() {
+        // Given
+        Room room = roomWaitingRevealDecision(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        Card seen = room.getPrivateReveal().get().card();
+        int deckBefore = room.getDeck().size();
+
+        // When
+        resolver.decideForcedReveal(room, actor, true);
+
+        // Then
+        PublicReveal revealed = room.getPublicReveal().orElseThrow();
+        assertSame(target, revealed.owner());
+        assertEquals(seen, revealed.card());
+        assertEquals(2, target.getHiddenCards().size());
+        assertTrue(target.getRevealedCards().isEmpty());
+        assertEquals(deckBefore, room.getDeck().size());
+        assertTrue(room.getPrivateReveal().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void decideForcedReveal_forcando_naoFazOAlvoPerderVida() {
+        // Given
+        Room room = roomWaitingRevealDecision(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+
+        // When
+        resolver.decideForcedReveal(room, actor, true);
+
+        // Then
+        assertTrue(target.isAlive());
+        assertEquals(2, target.getHiddenCards().size());
+        assertTrue(target.getRevealedCards().isEmpty());
+    }
+
+    @Test
+    void decideForcedReveal_porQuemNaoEOAtor_lancaExcecaoEMantemAFase() {
+        // Given
+        Room room = roomWaitingRevealDecision(3);
+        Player target = room.getPendingAction().get().target();
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.decideForcedReveal(room, target, true));
+        assertEquals(GameState.REVEAL_DECISION, room.getState());
+        assertTrue(room.getPrivateReveal().isPresent());
+        assertTrue(room.getPublicReveal().isEmpty());
+    }
+
+    @Test
+    void decideForcedReveal_foraDaFaseDeDecisao_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.decideForcedReveal(room, actor, true));
+    }
+
+    @Test
+    void decideForcedReveal_semPedidoOuRevelacao_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        room.changeState(GameState.REVEAL_DECISION);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.decideForcedReveal(room, actor, true));
+    }
+
+    @Test
+    void decideForcedReveal_chamadoDuasVezes_aSegundaLancaExcecao() {
+        // Given
+        Room room = roomWaitingRevealDecision(3);
+        Player actor = room.getPendingAction().get().actor();
+        resolver.decideForcedReveal(room, actor, false);
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.decideForcedReveal(room, actor, true));
+    }
+
+    @Test
+    void decideForcedReveal_comCartaQueSaiuDaMaoDoAlvo_lancaExcecaoSemAlterarOBaralho() {
+        // Given
+        Room room = roomWaitingRevealDecision(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        Card seen = room.getPrivateReveal().get().card();
+        target.replaceCard(seen, new Card(CardType.AGENTE_DUPLO));
+        int deckBefore = room.getDeck().size();
+
+        // When / Then
+        assertThrows(IllegalStateException.class,
+                () -> resolver.decideForcedReveal(room, actor, true));
+        assertEquals(deckBefore, room.getDeck().size());
+        assertTrue(room.getPublicReveal().isEmpty());
+    }
+
+    @Test
+    void vazamentoPublico_naoPodeSerBloqueado() {
+        // Given
+        Room room = roomWithVazamentoDeclared(3);
+        Player target = room.getPendingAction().get().target();
+        resolver.closeWindow(room);
+
+        // When / Then: a janela de bloqueio nunca abriu
+        assertEquals(GameState.REVEAL_DECISION, room.getState());
+        assertThrows(IllegalStateException.class,
+                () -> resolver.block(room, target, CardType.HACKER));
+    }
+
+    @Test
+    void vazamentoPublico_alvoContestaEErraEMorre_naoRevelaNadaENaoTravaASala() {
+        // Given
+        Room room = roomWithVazamentoDeclared(3);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        target.loseCard(target.getHiddenCards().getFirst());
+
+        // When
+        resolver.challenge(room, target);
+
+        // Then
+        assertFalse(target.isAlive());
+        assertTrue(room.getPrivateReveal().isEmpty());
+        assertTrue(room.getPublicReveal().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void vazamentoPublico_alvoContestaEErraEFicaVivo_aindaEspionadoDepois() {
+        // Given
+        Room room = roomWithVazamentoDeclared(3);
+        Player target = room.getPendingAction().get().target();
+
+        // When
+        resolver.challenge(room, target);
+        resolver.chooseCardToLose(room, target, target.getHiddenCards().get(0));
+
+        // Then: a acao segue e espera a decisao do ator sobre a carta que restou
+        assertEquals(GameState.REVEAL_DECISION, room.getState());
+        assertEquals(1, target.getHiddenCards().size());
+        assertEquals(target.getHiddenCards().get(0), room.getPrivateReveal().get().card());
+    }
+
+    @Test
+    void vazamentoPublico_atorBlefaEAlvoContesta_atorPerdeCartaECustoNaoVolta() {
+        // Given
+        Room room = startedRoom(3);
+        Player actor = room.getCurrentPlayer();
+        giveHand(actor, CardType.MAGNATA, CardType.MAGNATA);
+        actor.addCredits(VAZAMENTO_PUBLICO_COST);
+        Player target = otherThan(room, actor);
+        resolver.resolve(room, actor, ActionType.VAZAMENTO_PUBLICO, target);
+
+        // When
+        resolver.challenge(room, target);
+        resolver.chooseCardToLose(room, actor, actor.getHiddenCards().get(0));
+
+        // Then: sobrecarga pega no blefe perde os 3 creditos pagos e uma carta
+        assertEquals(2, actor.getCredits());
+        assertEquals(1, actor.getHiddenCards().size());
+        assertTrue(room.getPrivateReveal().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
     }
 
     // ---------- auxiliares ----------

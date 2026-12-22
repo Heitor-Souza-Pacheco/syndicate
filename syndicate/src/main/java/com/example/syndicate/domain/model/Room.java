@@ -31,6 +31,7 @@ public class Room {
     private PendingAction pendingAction;
     private CardLoss cardLoss;
     private PrivateReveal privateReveal;
+    private PublicReveal publicReveal;
     private CardExchange cardExchange;
 
     public Room(String id){
@@ -248,5 +249,26 @@ public class Room {
 
     public void clearCardExchange(){
         this.cardExchange = null;
+    }
+
+    public Optional<PublicReveal> getPublicReveal(){
+        return Optional.ofNullable(publicReveal);
+    }
+
+    public void setPublicReveal(PublicReveal reveal){
+
+        if (reveal == null) {
+            throw new IllegalArgumentException("A carta a ser revelada nao pode ser nula");
+        }
+
+        if (state == GameState.WAITING_FOR_PLAYERS || state == GameState.GAME_OVER) {
+            throw new IllegalStateException("O jogo nao esta em andamento");
+        }
+
+        this.publicReveal = reveal;
+    }
+
+    public void clearPublicReveal(){
+        this.publicReveal = null;
     }
 }

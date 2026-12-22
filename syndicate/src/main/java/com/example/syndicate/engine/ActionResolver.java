@@ -66,6 +66,8 @@ public class ActionResolver {
 
             case DRENAGEM_TOTAL -> openChallengeWindow(room, actor, action, target);
 
+            case VAZAMENTO_PUBLICO -> openChallengeWindow(room, actor, action, target);
+
             default -> throw new UnsupportedOperationException("Acao ainda nao suportada pelo resolver: " + action);
         }
     }
@@ -314,6 +316,8 @@ public class ActionResolver {
 
             case DRENAGEM_TOTAL -> applyDrenagemTotal(room, pending);
 
+            case VAZAMENTO_PUBLICO -> applyVazamentoPublico(room, pending);
+
             default -> throw new UnsupportedOperationException("Efeito ainda nao suportado: " + pending.action());
         }
     }
@@ -422,6 +426,41 @@ public class ActionResolver {
         endAction(room);
     }
 
+    public void decideForcedReveal(Room room, Player decider, boolean force) {
+
+        if (room.getState() != GameState.REVEAL_DECISION) {
+            throw new IllegalStateException("O estado da sala nao permite a acao");
+        }
+
+        PendingAction pending = room.getPendingAction()
+                .orElseThrow(() -> new IllegalStateException("Nao existe uma acao pendente"));
+        PrivateReveal reveal = room.getPrivateReveal()
+                .orElseThrow(() -> new IllegalStateException("Nao existe uma carta revelada"));
+
+        if (decider != pending.actor()) {
+            throw new IllegalStateException("Apenas o autor da acao decide");
+        }
+
+        if (!force) {
+            room.clearPrivateReveal();
+            endAction(room);
+            return;
+        }
+
+        Player owner = reveal.owner();
+        Card seen = reveal.card();
+
+        if (!owner.isAlive() || !owner.getHiddenCards().contains(seen)) {
+            throw new IllegalStateException("A carta revelada nao esta mais na mao do alvo");
+        }
+
+        room.setPublicReveal(new PublicReveal(owner, seen));
+        room.getDeck().returnCards(List.of(seen));
+        owner.replaceCard(seen, room.getDeck().draw());
+        room.clearPrivateReveal();
+        endAction(room);
+    }
+
     private void applyMonopolio(Room room, PendingAction pendingAction){
 
         Player actor = pendingAction.actor();
@@ -451,5 +490,21 @@ public class ActionResolver {
             pending.actor().addCredits(stolen);
         }
         endAction(room);
+    }
+
+    private void applyVazamentoPublico(Room room, PendingAction pending){
+
+        Player target = pending.target();
+
+        if(!target.isAlive()){
+            endAction(room);
+            return;
+        }
+
+        List<Card> hidden = target.getHiddenCards();
+        Card seen = hidden.get(ThreadLocalRandom.current().nextInt(hidden.size()));
+        room.setPrivateReveal(new PrivateReveal(pending.actor(), target, seen));
+
+        room.changeState(GameState.REVEAL_DECISION);
     }
 }
