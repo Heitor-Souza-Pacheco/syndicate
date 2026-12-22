@@ -1013,6 +1013,43 @@ public class RoomTest {
         return new HandsReveal(viewer, hands);
     }
 
+    @Test
+    void block_comDoisArgumentos_naoEAegis() {
+        // Given
+        Player blocker = Player.human("p1", "Ana", 2);
+
+        // When
+        Block block = new Block(blocker, new Card(CardType.GUARDIA));
+
+        // Then
+        assertFalse(block.aegis());
+    }
+
+    @Test
+    void block_comTresArgumentos_guardaOAegis() {
+        // Given
+        Player blocker = Player.human("p1", "Ana", 2);
+
+        // When
+        Block block = new Block(blocker, new Card(CardType.GUARDIA), true);
+
+        // Then
+        assertTrue(block.aegis());
+        assertSame(blocker, block.blocker());
+    }
+
+    @Test
+    void block_comTresArgumentosECamposNulos_lancaExcecao() {
+        // Given
+        Player blocker = Player.human("p1", "Ana", 2);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class,
+                () -> new Block(null, new Card(CardType.GUARDIA), true));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Block(blocker, null, true));
+    }
+
     private PendingAction coupAgainstNextPlayer(Room room) {
         Player actor = room.getCurrentPlayer();
         Player target = room.getPlayers().stream()

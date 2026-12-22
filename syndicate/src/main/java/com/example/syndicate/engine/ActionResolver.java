@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
 
 public class ActionResolver {
@@ -18,6 +19,7 @@ public class ActionResolver {
     private static final int TAXAR_GAIN = 3;
     private static final int EXTORQUIR_AMOUNT = 2;
     private static final int MONOPOLIO_GAIN = 4;
+    private static final int AEGIS_COST = 3;
 
     private final ActionRules rules;
 
@@ -134,10 +136,11 @@ public class ActionResolver {
         PendingAction pending = room.getPendingAction()
                 .orElseThrow(() -> new IllegalStateException("Nao existe nenhuma acao pendente no momento"));
 
-        if (room.getBlock().isPresent()) {
-            endAction(room);                 // ninguém contestou o bloqueio, ele vale
+        Optional<Block> block = room.getBlock();
+        if (block.isPresent()) {
+            endBlockedAction(room, block.get(), pending);   // ninguem contestou o bloqueio, ele vale
         } else {
-            proceedAfterChallenge(room, pending);
+            proceedAfterChallenge(room, pending);            // ninguem contestou a acao, ela segue
         }
     }
 
@@ -203,7 +206,11 @@ public class ActionResolver {
     private void resolveFailedBlockChallenge(Room room, Block block, Player challenger, Card claimed) {
         room.getDeck().returnCards(List.of(claimed));
         block.blocker().replaceCard(claimed, room.getDeck().draw());
-        startCardLoss(room, challenger, CardLoss.Outcome.END_TURN);
+
+        CardLoss.Outcome outcome = block.aegis()
+                ? CardLoss.Outcome.END_TURN_THEN_AEGIS
+                : CardLoss.Outcome.END_TURN;
+        startCardLoss(room, challenger, outcome);
     }
 
     /**
@@ -289,6 +296,14 @@ public class ActionResolver {
             case END_TURN -> endAction(room);
             case APPLY_ACTION -> applyEffect(room, pending);
             case PROCEED_TO_BLOCK -> proceedAfterChallenge(room, pending);
+            case END_TURN_THEN_AEGIS -> {
+                Player attacker = pending.actor();
+                if (attacker.isAlive()) {
+                    startCardLoss(room, attacker, CardLoss.Outcome.END_TURN);
+                } else {
+                    endAction(room);
+                }
+            }
         }
 
     }
@@ -562,5 +577,36 @@ public class ActionResolver {
 
         room.setHandsReveal(new HandsReveal(actor, hands));
         room.changeState(GameState.CARD_SWAP);
+    }
+
+    public void blockWithAegis(Room room, Player blocker){
+
+        if(room.getState() != GameState.BLOCK_WINDOW || room.getPendingAction().isEmpty()){
+            throw new IllegalStateException("O estado da sala nao permite a acao ou nao possui acao pendente");
+        }
+
+        PendingAction pendingAction = room.getPendingAction().orElseThrow(() -> new IllegalStateException("Sem acao pendente"));
+
+        validateBlock(room, blocker, pendingAction);
+
+        if (pendingAction.action() != ActionType.ELIMINAR) {
+            throw new IllegalArgumentException("O Protocolo Aegis so bloqueia a acao Eliminar");
+        }
+
+        if(blocker.getCredits() < AEGIS_COST){
+            throw new IllegalArgumentException("O bloqueador nao possui creditos suficiente");
+        }
+
+        blocker.removeCredits(AEGIS_COST);
+        room.setBlock(new Block(blocker, new Card(CardType.GUARDIA), true));
+        room.changeState(GameState.CHALLENGE_WINDOW);
+    }
+
+    private void endBlockedAction(Room room, Block block, PendingAction pending) {
+        if (block.aegis() && pending.actor().isAlive()) {
+            startCardLoss(room, pending.actor(), CardLoss.Outcome.END_TURN);
+        } else {
+            endAction(room);
+        }
     }
 }

@@ -3643,6 +3643,218 @@ public class ActionResolverTest {
         assertNotCurrent(room, actor);
     }
 
+    // ---------- protocolo aegis (sobrecarga da guardia no bloqueio) ----------
+
+    private static final int AEGIS_COST = 3;
+
+    /** ELIMINAR na janela de bloqueio, com o alvo segurando as cartas pedidas e creditos para o Aegis. */
+    private Room roomReadyForAegis(int playerCount, CardType targetHand) {
+        Room room = roomEliminarInBlockWindow(playerCount, targetHand);
+        Player target = room.getPendingAction().get().target();
+        target.addCredits(AEGIS_COST - target.getCredits());
+        return room;
+    }
+
+    @Test
+    void blockWithAegis_cobraTresEGuardaUmBloqueioAegis() {
+        // Given
+        Room room = roomReadyForAegis(3, CardType.GUARDIA);
+        Player target = room.getPendingAction().get().target();
+
+        // When
+        resolver.blockWithAegis(room, target);
+
+        // Then
+        assertEquals(GameState.CHALLENGE_WINDOW, room.getState());
+        assertSame(target, room.getBlock().get().blocker());
+        assertTrue(room.getBlock().get().aegis());
+        assertEquals(new Card(CardType.GUARDIA), room.getBlock().get().claimed());
+        assertEquals(0, target.getCredits());
+    }
+
+    @Test
+    void blockWithAegis_semCreditosSuficientes_lancaExcecaoSemAlterarNada() {
+        // Given
+        Room room = roomEliminarInBlockWindow(3, CardType.GUARDIA);
+        Player target = room.getPendingAction().get().target();
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> resolver.blockWithAegis(room, target));
+        assertEquals(GameState.BLOCK_WINDOW, room.getState());
+        assertTrue(room.getBlock().isEmpty());
+        assertEquals(2, target.getCredits());
+    }
+
+    @Test
+    void blockWithAegis_emAcaoQueNaoEEliminar_lancaExcecao() {
+        // Given
+        Room room = roomWithExtorquirDeclared(3, 5);
+        Player target = room.getPendingAction().get().target();
+        resolver.closeWindow(room);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> resolver.blockWithAegis(room, target));
+        assertEquals(GameState.BLOCK_WINDOW, room.getState());
+        assertEquals(5, target.getCredits());
+    }
+
+    @Test
+    void blockWithAegis_porQuemNaoEOAlvo_lancaExcecao() {
+        // Given
+        Room room = roomReadyForAegis(4, CardType.GUARDIA);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        Player third = room.getPlayers().stream()
+                .filter(player -> player != actor && player != target)
+                .findFirst()
+                .orElseThrow();
+        third.addCredits(AEGIS_COST);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.blockWithAegis(room, third));
+        assertTrue(room.getBlock().isEmpty());
+    }
+
+    @Test
+    void blockWithAegis_foraDaJanelaDeBloqueio_lancaExcecao() {
+        // Given
+        Room room = startedRoom(3);
+        Player blocker = otherThan(room, room.getCurrentPlayer());
+        blocker.addCredits(AEGIS_COST);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> resolver.blockWithAegis(room, blocker));
+    }
+
+    @Test
+    void aegis_semContestacao_atacanteEscolheUmaCartaParaPerder() {
+        // Given
+        Room room = roomReadyForAegis(3, CardType.GUARDIA);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        resolver.blockWithAegis(room, target);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(GameState.CARD_SELECTION, room.getState());
+        assertSame(actor, room.getCardLoss().get().loser());
+        assertEquals(CardLoss.Outcome.END_TURN, room.getCardLoss().get().outcome());
+
+        // When
+        resolver.chooseCardToLose(room, actor, actor.getHiddenCards().get(0));
+
+        // Then
+        assertEquals(1, actor.getHiddenCards().size());
+        assertEquals(2, target.getHiddenCards().size());
+        assertTrue(room.getBlock().isEmpty());
+        assertTrue(room.getPendingAction().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void aegis_semContestacaoComAtacanteDeCartaUnica_eliminaOAtacante() {
+        // Given
+        Room room = roomReadyForAegis(3, CardType.GUARDIA);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        actor.loseCard(actor.getHiddenCards().get(1));
+        resolver.blockWithAegis(room, target);
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertFalse(actor.isAlive());
+        assertTrue(target.isAlive());
+        assertTrue(room.getCardLoss().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void aegis_contestadoEGuardiaVerdadeira_atacantePerdeAsDuasCartas() {
+        // Given
+        Room room = roomReadyForAegis(3, CardType.GUARDIA);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        resolver.blockWithAegis(room, target);
+
+        // When: o ator contesta, erra e perde uma carta; o Aegis tira a outra
+        resolver.challenge(room, actor);
+        assertSame(actor, room.getCardLoss().get().loser());
+        assertEquals(CardLoss.Outcome.END_TURN_THEN_AEGIS, room.getCardLoss().get().outcome());
+        resolver.chooseCardToLose(room, actor, actor.getHiddenCards().get(0));
+
+        // Then
+        assertFalse(actor.isAlive());
+        assertEquals(2, target.getHiddenCards().size());
+        assertTrue(room.getBlock().isEmpty());
+        assertTrue(room.getCardLoss().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void aegis_contestadoComAtacanteDeCartaUnica_morreNaContestacaoSemTravarASala() {
+        // Given
+        Room room = roomReadyForAegis(3, CardType.GUARDIA);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        actor.loseCard(actor.getHiddenCards().get(1));
+        resolver.blockWithAegis(room, target);
+
+        // When
+        resolver.challenge(room, actor);
+
+        // Then
+        assertFalse(actor.isAlive());
+        assertTrue(room.getCardLoss().isEmpty());
+        assertTrue(room.getBlock().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
+    @Test
+    void aegis_guardiaBlefouEFoiContestada_eliminarSegueECustoFicaPerdido() {
+        // Given
+        Room room = roomReadyForAegis(3, CardType.HACKER);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        resolver.blockWithAegis(room, target);
+
+        // When: o alvo perde uma carta pelo blefe e o ELIMINAR tira a outra
+        resolver.challenge(room, actor);
+        resolver.chooseCardToLose(room, target, target.getHiddenCards().get(0));
+
+        // Then: o Aegis nao pune o atacante
+        assertFalse(target.isAlive());
+        assertEquals(2, actor.getHiddenCards().size());
+        assertEquals(0, target.getCredits());
+        assertTrue(room.getBlock().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+        assertNotCurrent(room, actor);
+    }
+
+    @Test
+    void bloqueioComumDaGuardia_naoPuneOAtacante() {
+        // Given
+        Room room = roomEliminarInBlockWindow(3, CardType.GUARDIA);
+        Player actor = room.getPendingAction().get().actor();
+        Player target = room.getPendingAction().get().target();
+        resolver.block(room, target, CardType.GUARDIA);
+        assertFalse(room.getBlock().get().aegis());
+
+        // When
+        resolver.closeWindow(room);
+
+        // Then
+        assertEquals(2, actor.getHiddenCards().size());
+        assertTrue(room.getCardLoss().isEmpty());
+        assertEquals(GameState.TURN_START, room.getState());
+    }
+
     // ---------- auxiliares ----------
 
     private Room startedRoom(int playerCount) {
