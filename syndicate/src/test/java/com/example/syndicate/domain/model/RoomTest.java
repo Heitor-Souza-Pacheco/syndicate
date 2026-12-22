@@ -1,6 +1,9 @@
 package com.example.syndicate.domain.model;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 
@@ -823,6 +826,191 @@ public class RoomTest {
         // When / Then
         assertThrows(IllegalArgumentException.class, () -> new PublicReveal(null, new Card(CardType.HACKER)));
         assertThrows(IllegalArgumentException.class, () -> new PublicReveal(owner, null));
+    }
+
+    @Test
+    void getHandsReveal_semRevelacao_devolveVazio() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+
+        // When / Then
+        assertTrue(room.getHandsReveal().isEmpty());
+    }
+
+    @Test
+    void setHandsReveal_comJogoEmAndamento_guardaERecuperaARevelacao() {
+        // Given
+        Room room = roomWithPlayers(3);
+        room.startGame(MIN_PLAYERS);
+        HandsReveal reveal = handsRevealOfOthers(room, room.getPlayers().get(0));
+
+        // When
+        room.setHandsReveal(reveal);
+
+        // Then
+        assertSame(reveal, room.getHandsReveal().orElseThrow());
+    }
+
+    @Test
+    void setHandsReveal_comRevelacaoNula_lancaIllegalArgument() {
+        // Given
+        Room room = roomWithPlayers(2);
+        room.startGame(MIN_PLAYERS);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> room.setHandsReveal(null));
+    }
+
+    @Test
+    void setHandsReveal_comRevelacaoNulaEJogoNaoIniciado_priorizaOErroDeArgumento() {
+        // Given
+        Room room = roomWithPlayers(2);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> room.setHandsReveal(null));
+    }
+
+    @Test
+    void setHandsReveal_comJogoNaoIniciado_lancaIllegalState() {
+        // Given
+        Room room = roomWithPlayers(3);
+        HandsReveal reveal = handsRevealOfOthers(room, room.getPlayers().get(0));
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setHandsReveal(reveal));
+        assertTrue(room.getHandsReveal().isEmpty());
+    }
+
+    @Test
+    void setHandsReveal_comJogoEncerrado_lancaIllegalState() {
+        // Given
+        Room room = roomWithPlayers(3);
+        room.startGame(MIN_PLAYERS);
+        HandsReveal reveal = handsRevealOfOthers(room, room.getPlayers().get(0));
+        room.changeState(GameState.GAME_OVER);
+
+        // When / Then
+        assertThrows(IllegalStateException.class, () -> room.setHandsReveal(reveal));
+    }
+
+    @Test
+    void setHandsReveal_comOutraRevelacaoPendente_substituiAAnterior() {
+        // Given
+        Room room = roomWithPlayers(3);
+        room.startGame(MIN_PLAYERS);
+        HandsReveal first = handsRevealOfOthers(room, room.getPlayers().get(0));
+        HandsReveal second = handsRevealOfOthers(room, room.getPlayers().get(1));
+        room.setHandsReveal(first);
+
+        // When
+        room.setHandsReveal(second);
+
+        // Then
+        assertSame(second, room.getHandsReveal().orElseThrow());
+    }
+
+    @Test
+    void clearHandsReveal_removeARevelacao() {
+        // Given
+        Room room = roomWithPlayers(3);
+        room.startGame(MIN_PLAYERS);
+        room.setHandsReveal(handsRevealOfOthers(room, room.getPlayers().get(0)));
+
+        // When
+        room.clearHandsReveal();
+
+        // Then
+        assertTrue(room.getHandsReveal().isEmpty());
+    }
+
+    @Test
+    void handsReveal_comCamposNulos_lancaIllegalArgument() {
+        // Given
+        Player viewer = Player.human("p1", "Ana", 2);
+        Player owner = Player.human("p2", "Bruno", 2);
+        Map<Player, List<Card>> hands = Map.of(owner, List.of(new Card(CardType.HACKER)));
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> new HandsReveal(null, hands));
+        assertThrows(IllegalArgumentException.class, () -> new HandsReveal(viewer, null));
+    }
+
+    @Test
+    void handsReveal_comMapaVazio_lancaIllegalArgument() {
+        // Given
+        Player viewer = Player.human("p1", "Ana", 2);
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> new HandsReveal(viewer, Map.of()));
+    }
+
+    @Test
+    void handsReveal_comObservadorEntreAsMaos_lancaIllegalArgument() {
+        // Given
+        Player viewer = Player.human("p1", "Ana", 2);
+        Map<Player, List<Card>> hands = Map.of(viewer, List.of(new Card(CardType.HACKER)));
+
+        // When / Then
+        assertThrows(IllegalArgumentException.class, () -> new HandsReveal(viewer, hands));
+    }
+
+    @Test
+    void handsReveal_naoMudaQuandoAListaOriginalEAlterada() {
+        // Given
+        Player viewer = Player.human("p1", "Ana", 2);
+        Player owner = Player.human("p2", "Bruno", 2);
+        List<Card> original = new ArrayList<>(List.of(new Card(CardType.HACKER), new Card(CardType.MAGNATA)));
+        Map<Player, List<Card>> source = new HashMap<>();
+        source.put(owner, original);
+        HandsReveal reveal = new HandsReveal(viewer, source);
+
+        // When
+        original.clear();
+        source.clear();
+
+        // Then
+        assertEquals(1, reveal.hands().size());
+        assertEquals(2, reveal.hands().get(owner).size());
+    }
+
+    @Test
+    void handsReveal_exponhasMapasEListasImutaveis() {
+        // Given
+        Player viewer = Player.human("p1", "Ana", 2);
+        Player owner = Player.human("p2", "Bruno", 2);
+        HandsReveal reveal = new HandsReveal(viewer, Map.of(owner, List.of(new Card(CardType.HACKER))));
+
+        // When / Then
+        assertThrows(UnsupportedOperationException.class, () -> reveal.hands().clear());
+        assertThrows(UnsupportedOperationException.class, () -> reveal.hands().get(owner).clear());
+    }
+
+    @Test
+    void handsReveal_toString_naoExpoeAsCartas() {
+        // Given
+        Player viewer = Player.human("p1", "Ana", 2);
+        Player owner = Player.human("p2", "Bruno", 2);
+        HandsReveal reveal = new HandsReveal(viewer, Map.of(owner, List.of(new Card(CardType.SICARIO))));
+
+        // When
+        String text = reveal.toString();
+
+        // Then
+        assertFalse(text.contains("SICARIO"));
+        assertFalse(text.contains("Bruno"));
+        assertTrue(text.contains("Ana"));
+    }
+
+    /** Monta um HandsReveal com as maos ocultas de todos os jogadores da sala, menos o observador. */
+    private HandsReveal handsRevealOfOthers(Room room, Player viewer) {
+        Map<Player, List<Card>> hands = new HashMap<>();
+        for (Player player : room.getPlayers()) {
+            if (player != viewer) {
+                hands.put(player, player.getHiddenCards());
+            }
+        }
+        return new HandsReveal(viewer, hands);
     }
 
     private PendingAction coupAgainstNextPlayer(Room room) {

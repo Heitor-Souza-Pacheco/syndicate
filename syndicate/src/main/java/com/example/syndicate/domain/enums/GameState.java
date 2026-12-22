@@ -8,5 +8,6 @@ public enum GameState {
     CARD_SELECTION,
     CARD_EXCHANGE,
     REVEAL_DECISION,
+    CARD_SWAP,
     GAME_OVER
 }

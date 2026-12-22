@@ -33,6 +33,7 @@ public class Room {
     private PrivateReveal privateReveal;
     private PublicReveal publicReveal;
     private CardExchange cardExchange;
+    private HandsReveal handsReveal;
 
     public Room(String id){
         this.id = id;
@@ -270,5 +271,26 @@ public class Room {
 
     public void clearPublicReveal(){
         this.publicReveal = null;
+    }
+
+    public Optional<HandsReveal> getHandsReveal(){
+        return Optional.ofNullable(this.handsReveal);
+    }
+
+    public void setHandsReveal(HandsReveal reveal){
+
+        if(reveal == null){
+            throw new IllegalArgumentException("O reveal nao pode ser nulo");
+        }
+
+        if(state == GameState.WAITING_FOR_PLAYERS || state == GameState.GAME_OVER){
+            throw new IllegalStateException("A fase do jogo nao permite a acao");
+        }
+
+        this.handsReveal = reveal;
+    }
+
+    public void clearHandsReveal(){
+        this.handsReveal = null;
     }
 }
